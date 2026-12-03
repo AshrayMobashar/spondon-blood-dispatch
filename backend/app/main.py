@@ -360,8 +360,12 @@ async def trip_socket(websocket: WebSocket, request_id: str, token: str | None =
         await feed.leave(websocket, room)
 
 
+# How long a donor socket may stay open without authenticating.
+DONOR_SOCKET_AUTH_SECONDS = 10
+
+
 @app.websocket("/ws/donor")
-async def donor_socket(websocket: WebSocket, token: str | None = None):
+async def donor_socket(websocket: WebSocket):
     """A signed-in donor's private inbox signal.
 
     Replaces the donor screens' 10-20 s polling: the server says "your inbox
@@ -369,31 +373,40 @@ async def donor_socket(websocket: WebSocket, token: str | None = None):
     taken) and the page re-fetches over REST at once. The room is derived from
     the token, never from a parameter, so a donor can only ever hear their own.
 
+    Authentication is the first frame, `{"type": "auth", "token": "<jwt>"}`,
+    not a query parameter: URLs end up in server and proxy access logs, and a
+    bearer token there is a session anyone with log access can replay.
+
     Events: `connected`, `inbox_changed` {reason: pinged | taken, request_id}.
+    Close codes: 4401 not signed in as a donor, 4503 database unavailable.
     """
+    # Accept first in every case: a close before accept goes out as a bare
+    # HTTP 403 on the handshake, and the browser never sees the 4xxx code it
+    # uses to decide whether reconnecting is worth it.
+    await websocket.accept()
     if not db_module.ready:
         await websocket.close(code=4503, reason="Database unavailable.")
         return
 
     account = None
-    if token:
-        try:
+    try:
+        hello = await asyncio.wait_for(websocket.receive_json(), DONOR_SOCKET_AUTH_SECONDS)
+        if isinstance(hello, dict) and hello.get("type") == "auth" and hello.get("token"):
             payload = jwt.decode(
-                token, config.JWT_SECRET, algorithms=[config.JWT_ALGORITHM], audience=AUD_USER
+                hello["token"], config.JWT_SECRET,
+                algorithms=[config.JWT_ALGORITHM], audience=AUD_USER,
             )
             account = await Account.get(payload.get("sub") or "")
-        except Exception:
-            account = None
+    except WebSocketDisconnect:
+        return
+    except Exception:
+        account = None   # timeout, malformed frame, bad or expired token
     if account is None or not account.is_donor:
-        # Accept first, then close: a close before accept is sent as a bare
-        # HTTP 403 on the handshake, so the browser never sees the 4401 code it
-        # uses to stop reconnecting.
-        await websocket.accept()
         await websocket.close(code=4401, reason="Sign in as a donor to receive live requests.")
         return
 
     room = donor_room(str(account.id))
-    await feed.join_room(websocket, room)
+    await feed.join_room(websocket, room, accept=False)
     try:
         await websocket.send_json({"event": "connected"})
         while True:

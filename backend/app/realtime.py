@@ -95,9 +95,11 @@ class DispatchFeed:
     # feed. The two channels cannot leak into each other by accident, because
     # nothing in `emit` knows these rooms exist.
 
-    async def join_room(self, ws: WebSocket, room: str) -> str:
-        """Join an explicitly-named room. The caller has already authorised it."""
-        await ws.accept()
+    async def join_room(self, ws: WebSocket, room: str, *, accept: bool = True) -> str:
+        """Join an explicitly-named room. The caller has already authorised it.
+        `accept=False` when the caller accepted earlier (first-frame auth)."""
+        if accept:
+            await ws.accept()
         async with self._lock:
             self._rooms.setdefault(room, set()).add(ws)
         log.info("Private client joined %s (%d watching)", room, len(self._rooms[room]))

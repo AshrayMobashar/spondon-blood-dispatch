@@ -42,7 +42,9 @@ export default function IncomingRequests() {
   // a request they were pinged for is taken, replacing the old 10 s poll.
   const token = account ? getUserToken() : null
   const live = useLiveRefresh({
-    path: token ? `/ws/donor?token=${encodeURIComponent(token)}` : null,
+    // The token goes in the first frame, not the URL (URLs are logged).
+    path: token ? '/ws/donor' : null,
+    hello: token ? { type: 'auth', token } : undefined,
     events: ['inbox_changed'],
     onRefresh: loadRequests,
     enabled: !!account,

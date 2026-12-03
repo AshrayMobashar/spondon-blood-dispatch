@@ -15,10 +15,11 @@ const WS_BASE = HTTP_BASE.replace(/^http/, 'ws')
 /** Open a reconnecting socket to `path` (e.g. "/ws/dispatch?…").
  *
  *  Emits synthetic `socket_open` / `socket_closed` events alongside the
- *  server's own. Close codes 4401/4403 mean "not allowed": retrying would only
+ *  server's own. `hello`, if given, is sent as the first frame on every
+ *  (re)connect. Close codes 4401/4403 mean "not allowed": retrying would only
  *  hammer the server, so the socket gives up and reports `socket_denied`.
  */
-export function openSocket(path, onEvent) {
+export function openSocket(path, onEvent, { hello } = {}) {
   const url = `${WS_BASE}${path}`
   let socket = null
   let retry = null
@@ -31,6 +32,9 @@ export function openSocket(path, onEvent) {
 
     socket.onopen = () => {
       attempt = 0
+      // Credentials travel as the first frame, never in the URL (URLs are
+      // written to server and proxy logs).
+      if (hello) socket.send(JSON.stringify(hello))
       onEvent({ event: 'socket_open' })
     }
     socket.onmessage = (msg) => {
@@ -82,12 +86,13 @@ export function openDispatchFeed(requestId, onEvent) {
  * Returns `live`: true while the socket is connected, for a status badge.
  */
 export function useLiveRefresh({
-  path, events, onRefresh, enabled = true, fallbackMs = 60_000, offlineMs = 15_000,
+  path, events, onRefresh, enabled = true, fallbackMs = 60_000, offlineMs = 15_000, hello,
 }) {
   const [live, setLive] = useState(false)
   const refreshRef = useRef(onRefresh)
   refreshRef.current = onRefresh
   const eventKey = events.join(',')
+  const helloKey = hello ? JSON.stringify(hello) : ''
 
   useEffect(() => {
     if (!enabled || !path) return undefined
@@ -104,12 +109,12 @@ export function useLiveRefresh({
       } else if (wanted.has(e.event)) {
         refreshRef.current?.()
       }
-    })
+    }, { hello: helloKey ? JSON.parse(helloKey) : undefined })
     return () => {
       close()
       setLive(false)
     }
-  }, [path, eventKey, enabled])
+  }, [path, eventKey, enabled, helloKey])
 
   // Safety-net poll, slower while the socket is doing the work.
   useEffect(() => {
