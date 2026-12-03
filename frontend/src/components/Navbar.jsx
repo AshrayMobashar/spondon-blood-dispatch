@@ -44,7 +44,7 @@ export default function Navbar() {
               {t('common.liveDispatch')}
             </span>
             <LanguageToggle />
-            <NavLink to="/login" className={`hidden sm:inline-flex ${pill}`}>
+            <NavLink to="/login" className={`hidden sm:inline-flex ${pill.replace('inline-flex ', '')}`}>
               {t('common.signIn')}
             </NavLink>
             <NavLink
