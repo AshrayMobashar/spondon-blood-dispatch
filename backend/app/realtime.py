@@ -166,6 +166,27 @@ def trip_room(request_id: str) -> str:
     return f"trip:{request_id}"
 
 
+def donor_room(donor_id: str) -> str:
+    """One donor's private inbox feed: their requests-to-answer changed."""
+    return f"donor:{donor_id}"
+
+
+async def notify_inbox(donor_ids, reason: str, request_id: str) -> int:
+    """Tell donors their inbox changed so their screen reloads it now.
+
+    A signal, not the data: the payload is a reason and a request id, and the
+    client re-fetches its own filtered list over the authenticated REST call.
+    Nothing here can show a donor a request they could not already load.
+    """
+    sent = 0
+    for donor_id in {str(d) for d in donor_ids}:
+        sent += await feed.emit_room(
+            donor_room(donor_id), "inbox_changed",
+            {"reason": reason, "request_id": request_id},
+        )
+    return sent
+
+
 def call_room(session_id: str) -> str:
     """Signalling room for one call session — exactly two members, ever."""
     return f"call:{session_id}"

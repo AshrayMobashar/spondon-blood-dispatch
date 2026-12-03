@@ -231,9 +231,24 @@ def ice_servers() -> list[dict]:
 OTP_TTL_SECONDS = _int("OTP_TTL_SECONDS", 300)
 OTP_MAX_ATTEMPTS = _int("OTP_MAX_ATTEMPTS", 5)
 OTP_LENGTH = 6
+# Issuance limits. Each code allows OTP_MAX_ATTEMPTS guesses, so without these a
+# caller could request code after code and guess forever. With the defaults a
+# number gets at most 10 codes x 5 guesses = 50 guesses a day at a 1-in-a-million
+# code. The per-IP cap stops one client cycling through many numbers.
+OTP_RESEND_COOLDOWN_SECONDS = _int("OTP_RESEND_COOLDOWN_SECONDS", 30)
+OTP_MAX_PER_PHONE_HOUR = _int("OTP_MAX_PER_PHONE_HOUR", 5)
+OTP_MAX_PER_PHONE_DAY = _int("OTP_MAX_PER_PHONE_DAY", 10)
+OTP_MAX_PER_IP_HOUR = _int("OTP_MAX_PER_IP_HOUR", 20)
+# The no-code emergency path files requests unauthenticated; cap it per client.
+EMERGENCY_MAX_PER_IP_HOUR = _int("EMERGENCY_MAX_PER_IP_HOUR", 10)
 
 # ── Auth tokens ──────────────────────────────────────────────────────
-JWT_SECRET = os.getenv("JWT_SECRET", "spondon-dev-secret-change-me-in-production-please")
+# Signs every session token and salts every stored OTP hash. Anyone who knows
+# it can mint an admin token, so a public deployment must never run on a value
+# that sits in this repository. Validated at the bottom of this module.
+_DEV_JWT_SECRET = "spondon-dev-secret-change-me-in-production-please"
+JWT_SECRET = os.getenv("JWT_SECRET", "").strip()
+JWT_SECRET_MIN_LENGTH = 32
 JWT_ALGORITHM = "HS256"
 ADMIN_TOKEN_TTL_HOURS = _int("ADMIN_TOKEN_TTL_HOURS", 12)
 USER_TOKEN_TTL_HOURS = _int("USER_TOKEN_TTL_HOURS", 720)   # 30 days on a phone
@@ -247,7 +262,29 @@ SMS_COUNTRY_CODE = os.getenv("SMS_COUNTRY_CODE", "+880")
 # Twilio, used ahead of the local gateway when both are set.
 TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID")
 TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN")
-TWILIO_FROM = os.getenv("TWILIO_FROM")               # e.g. +8801XXXXXXXXX
+TWILIO_FROM = os.getenv("TWILIO_FROM")               # the Twilio number, e.g. +1XXXXXXXXXX
+
+# SMS Gateway for Android (sms-gate.app): an Android phone with a local SIM sends
+# the SMS. Free cloud relay; the credentials come from the app's Cloud Server
+# section. Used after Twilio and before the SMS_API_* gateway.
+SMS_GATEWAY_ANDROID_USER = os.getenv("SMS_GATEWAY_ANDROID_USER")
+SMS_GATEWAY_ANDROID_PASSWORD = os.getenv("SMS_GATEWAY_ANDROID_PASSWORD")
+SMS_GATEWAY_ANDROID_URL = os.getenv(
+    "SMS_GATEWAY_ANDROID_URL", "https://api.sms-gate.app/3rdparty/v1/messages")
+SMS_GATEWAY_ANDROID_DEVICE_ID = os.getenv("SMS_GATEWAY_ANDROID_DEVICE_ID")  # optional
+# SIM slot (1-3) to send from. Set it on a dual-SIM phone: left unset, Android
+# uses the default SMS SIM, and if that is "ask every time" the modem fails the
+# send with RESULT_RIL_MODEM_ERR because nobody is there to answer the prompt.
+SMS_GATEWAY_ANDROID_SIM = _int("SMS_GATEWAY_ANDROID_SIM", 0)  # 0 = phone default
+
+# Safety net for development with a real SMS provider: when set, SMS goes ONLY
+# to these numbers (comma-separated, 01XXXXXXXXX or +880 form) and every other
+# send is skipped. Seeded demo donors have real-format numbers, so without this
+# a local rare-blood dispatch or smoke test could text strangers. Leave unset in
+# production.
+SMS_ALLOWED_NUMBERS = [
+    n.strip() for n in os.getenv("SMS_ALLOWED_NUMBERS", "").split(",") if n.strip()
+]
 
 FCM_SERVER_KEY = os.getenv("FCM_SERVER_KEY")         # Firebase Cloud Messaging
 FCM_ENDPOINT = os.getenv("FCM_ENDPOINT", "https://fcm.googleapis.com/fcm/send")
@@ -275,15 +312,30 @@ CORS_ORIGINS = [
     if o.strip()
 ]
 
-# Dev convenience: return the OTP in the API response when no SMS gateway is
-# wired up, so the demo is usable. Must be off once SMS_API_KEY is set.
-EXPOSE_OTP_IN_RESPONSE = os.getenv("EXPOSE_OTP_IN_RESPONSE", "auto")
+# Dev convenience: return the OTP in the API response so the app is usable
+# without an SMS provider. Explicit opt-in only. It used to switch on by itself
+# whenever no SMS key was set, which meant a deployment that simply forgot the
+# key handed every caller the code for any number, i.e. a login as anyone.
+EXPOSE_OTP_IN_RESPONSE = os.getenv("EXPOSE_OTP_IN_RESPONSE", "false").strip().lower()
+
+
+def sms_transport_configured() -> bool:
+    """True when some SMS transport is wired up: Twilio or a local gateway."""
+    twilio = bool(TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN and TWILIO_FROM)
+    android = bool(SMS_GATEWAY_ANDROID_USER and SMS_GATEWAY_ANDROID_PASSWORD)
+    return twilio or android or bool(SMS_API_KEY and SMS_API_URL)
 
 
 def expose_otp() -> bool:
-    if EXPOSE_OTP_IN_RESPONSE == "auto":
-        return not bool(SMS_API_KEY)
-    return EXPOSE_OTP_IN_RESPONSE.lower() in ("1", "true", "yes")
+    """Return codes in responses: only when asked to, and never once real SMS
+    goes out (the code would then reach whoever typed the number as well)."""
+    asked = EXPOSE_OTP_IN_RESPONSE in ("1", "true", "yes")
+    return asked and not sms_transport_configured()
+
+
+def otp_delivery_possible() -> bool:
+    """Can a code reach the user at all, by SMS or by the dev response?"""
+    return sms_transport_configured() or expose_otp()
 
 
 def public_config() -> dict:
@@ -330,3 +382,33 @@ def public_config() -> dict:
         "otp": {"length": OTP_LENGTH, "ttl_seconds": OTP_TTL_SECONDS},
         "cbc_triage": {"min_reports": CBC_MIN_REPORTS},
     }
+
+
+# ── Startup validation ───────────────────────────────────────────────
+def _jwt_secret_problem(secret: str) -> str | None:
+    """Why `secret` is unfit to sign tokens on a real deployment, or None."""
+    if not secret:
+        return "JWT_SECRET is not set"
+    # Placeholders that ship in this repo's docs and compose file are public.
+    if secret == _DEV_JWT_SECRET or secret.lower().startswith("change-me"):
+        return "JWT_SECRET is a placeholder value published in this repository"
+    if len(secret) < JWT_SECRET_MIN_LENGTH:
+        return f"JWT_SECRET is shorter than {JWT_SECRET_MIN_LENGTH} characters"
+    return None
+
+
+_problem = _jwt_secret_problem(JWT_SECRET)
+if _problem and expose_otp():
+    # Explicit dev mode already lets anyone sign in as anyone, so a weak key
+    # adds no risk there. Keep local setups working, but say so.
+    log.warning("%s; using the development fallback because "
+                "EXPOSE_OTP_IN_RESPONSE is on. Never deploy like this.", _problem)
+    JWT_SECRET = JWT_SECRET if JWT_SECRET else _DEV_JWT_SECRET
+elif _problem:
+    raise RuntimeError(
+        f"Refusing to start: {_problem}. Anyone who knows the signing key can "
+        "forge admin sessions. Set JWT_SECRET to a long random value, e.g. "
+        'python -c "import secrets; print(secrets.token_urlsafe(48))". '
+        "(For local development only, EXPOSE_OTP_IN_RESPONSE=true allows the "
+        "dev fallback.)"
+    )

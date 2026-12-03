@@ -34,7 +34,7 @@ from .golden import snapshot as golden_snapshot
 from .models import (
     Account, BloodRequest, Escalation, PingLog, ACTIVE, ROLE_DONOR, utcnow,
 )
-from .realtime import feed
+from .realtime import feed, notify_inbox
 from .services import decide_ping, local_hhmm, on_route_now
 from .zones import zone_of
 
@@ -408,6 +408,9 @@ async def run_dispatch(
             delivered=bool(delivery and delivery.get("delivered")),
             delivery_simulated=bool(delivery and delivery.get("simulated")),
         ).insert()
+        if d["pinged"]:
+            # After the PingLog exists, so the inbox reload already includes it.
+            await notify_inbox([acc.id], "pinged", str(req.id))
         results.append({
             "donor_id": str(acc.id), "donor_name": acc.name,
             "distance_km": round(km, 2) if km is not None else None,

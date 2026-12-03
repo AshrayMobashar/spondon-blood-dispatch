@@ -23,7 +23,7 @@ from . import tracking as app_tracking
 from .dispatch import escalation_watcher
 from .models import Account, BloodRequest
 from .security import AUD_USER
-from .realtime import call_room, feed, trip_room
+from .realtime import call_room, donor_room, feed, trip_room
 
 log = logging.getLogger("spondon.main")
 from .routers import (
@@ -69,6 +69,21 @@ async def lifespan(app: FastAPI):
     # requests once the socket goes quiet, so without this sweep nothing would
     # ever arrive to correct a screen that is still showing a live-looking ETA.
     tracker = asyncio.create_task(trip_watcher())
+    if config.SMS_ALLOWED_NUMBERS:
+        log.warning("SMS_ALLOWED_NUMBERS is set: SMS goes only to %d approved number(s); "
+                    "all other sends are skipped.", len(config.SMS_ALLOWED_NUMBERS))
+    if config.expose_otp():
+        log.warning(
+            "EXPOSE_OTP_IN_RESPONSE is on: login codes are returned in API "
+            "responses, so anyone can sign in as any number. Development only; "
+            "never on a public deployment."
+        )
+    elif not config.otp_delivery_possible():
+        log.error(
+            "No SMS provider configured and EXPOSE_OTP_IN_RESPONSE is off: "
+            "users cannot receive login codes. Configure TWILIO_* or "
+            "SMS_GATEWAY_ANDROID_* or SMS_API_URL + SMS_API_KEY."
+        )
     try:
         yield
     finally:
@@ -306,6 +321,52 @@ async def trip_socket(websocket: WebSocket, request_id: str, token: str | None =
         pass
     except Exception:
         log.debug("Trip socket closed unexpectedly", exc_info=True)
+    finally:
+        await feed.leave(websocket, room)
+
+
+@app.websocket("/ws/donor")
+async def donor_socket(websocket: WebSocket, token: str | None = None):
+    """A signed-in donor's private inbox signal.
+
+    Replaces the donor screens' 10-20 s polling: the server says "your inbox
+    changed" (pinged for a new request, or a request you were pinged for was
+    taken) and the page re-fetches over REST at once. The room is derived from
+    the token, never from a parameter, so a donor can only ever hear their own.
+
+    Events: `connected`, `inbox_changed` {reason: pinged | taken, request_id}.
+    """
+    if not db_module.ready:
+        await websocket.close(code=4503, reason="Database unavailable.")
+        return
+
+    account = None
+    if token:
+        try:
+            payload = jwt.decode(
+                token, config.JWT_SECRET, algorithms=[config.JWT_ALGORITHM], audience=AUD_USER
+            )
+            account = await Account.get(payload.get("sub") or "")
+        except Exception:
+            account = None
+    if account is None or not account.is_donor:
+        # Accept first, then close: a close before accept is sent as a bare
+        # HTTP 403 on the handshake, so the browser never sees the 4401 code it
+        # uses to stop reconnecting.
+        await websocket.accept()
+        await websocket.close(code=4401, reason="Sign in as a donor to receive live requests.")
+        return
+
+    room = donor_room(str(account.id))
+    await feed.join_room(websocket, room)
+    try:
+        await websocket.send_json({"event": "connected"})
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        log.debug("Donor socket closed unexpectedly", exc_info=True)
     finally:
         await feed.leave(websocket, room)
 

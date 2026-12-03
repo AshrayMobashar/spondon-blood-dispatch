@@ -56,6 +56,23 @@ class PendingRequest(BaseModel):
     hospital_lng: Optional[float] = None
 
 
+class EmergencyRequestIn(BaseModel):
+    """File an emergency request with no verification code at all.
+
+    The ordinary path parks these same details on an OTP challenge and replays
+    them after the code verifies. A family standing in an A&E corridor has no
+    spare two minutes for an SMS, so this path skips the challenge entirely and
+    files the request on the spot. `name` is only read when the number is new to
+    Spondon; an existing account keeps the name it already has.
+    """
+    phone: str = Field(..., pattern=PHONE_PATTERN, examples=["01711000001"])
+    name: Optional[str] = Field(
+        None, description="Requester's name — used only if this number is new",
+        examples=["Ashray Mobashar"],
+    )
+    request: PendingRequest
+
+
 class OtpRequest(BaseModel):
     phone: str = Field(..., pattern=PHONE_PATTERN, examples=["01711000001"])
     purpose: str = Field("LOGIN", description="LOGIN | REGISTER")

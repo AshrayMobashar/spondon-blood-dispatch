@@ -447,6 +447,13 @@ class OtpChallenge(Document):
     pending_request: Optional[dict] = None
     expires_at: datetime
     created_at: datetime = Field(default_factory=utcnow)
+    # SMS delivery tracking. `delivery_ref` is a random handle the client polls
+    # with; the provider's own message id never leaves the server.
+    delivery_ref: Optional[str] = None
+    sms_provider: Optional[str] = None
+    sms_message_id: Optional[str] = None
+    sms_state: Optional[str] = None       # queued | sending | sent | delivered | failed
+    sms_checked_at: Optional[datetime] = None
 
     class Settings:
         name = "otp_challenges"

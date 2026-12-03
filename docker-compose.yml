@@ -41,6 +41,9 @@ services:
       RARE_ESCALATION_SECONDS: "180"
       ESCALATION_SWEEP_SECONDS: "20"
       RARE_SMS_ALERTS: "true"
+      # Local stack only: no SMS provider here, so return login codes in the
+      # response. Never copy this into a public deployment.
+      EXPOSE_OTP_IN_RESPONSE: "true"
     # Anything else (SMS/FCM/OpenAI/Maps/blood-bank keys) can go in
     # backend/.env — uncomment to load it instead of hard-coding keys here.
     # env_file: ./backend/.env
