@@ -18,8 +18,9 @@ from pymongo.errors import PyMongoError
 
 import jwt
 
-from . import config, db as db_module, integrations, zones
+from . import config, db as db_module, integrations, serverless, zones
 from . import tracking as app_tracking
+from .bounty import bounty_watcher
 from .dispatch import escalation_watcher
 from .models import Account, BloodRequest
 from .security import AUD_USER
@@ -28,7 +29,7 @@ from .realtime import call_room, donor_room, feed, trip_room
 log = logging.getLogger("spondon.main")
 from .routers import (
     auth, smart_ping, donor_health, concurrency, admin, leaderboard, tracking, calling,
-    golden, cbc_triage,
+    golden, cbc_triage, bounty,
 )
 
 PORT = config.PORT
@@ -55,6 +56,19 @@ async def trip_watcher() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # On a serverless host the three watchers below are worse than useless: the
+    # instance is suspended between requests, so their sleeps do not reliably
+    # wake, and any that do burn billed time on an idle instance. There, the
+    # same four sweeps are driven off incoming requests instead — see
+    # `serverless.nudge`. Every other deployment keeps the timers.
+    if serverless.ON_SERVERLESS:
+        log.info("Serverless host detected — sweeps run per-request, not on timers.")
+        # Awaited, not raced: a cold instance can be handed a request the
+        # instant this returns, and a background connect would still be
+        # resolving Atlas then — reporting a healthy database as down.
+        await db_module.ensure_connected()
+        yield
+        return
     # Start even if Mongo is down, and keep trying in the background. A server
     # that exits on a missing database leaves the browser saying "cannot reach
     # the backend" — which sends you to restart an API that was never the
@@ -84,10 +98,14 @@ async def lifespan(app: FastAPI):
             "users cannot receive login codes. Configure TWILIO_* or "
             "SMS_GATEWAY_ANDROID_* or SMS_API_URL + SMS_API_KEY."
         )
+    # A platelet donor was promised a ride home the moment their arrival was
+    # confirmed. That 15-minute window has to be closed by the server on its
+    # own clock, or a restart mid-window would quietly drop the promise.
+    bounties = asyncio.create_task(bounty_watcher())
     try:
         yield
     finally:
-        for task in (tracker, watcher, connector):
+        for task in (bounties, tracker, watcher, connector):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
@@ -123,17 +141,27 @@ async def require_database(request: Request, call_next):
     milliseconds instead of after a connection timeout.
     """
     if not db_module.ready and request.url.path not in _DB_FREE_PATHS:
+        # On serverless there is no retry loop running between requests, so a
+        # connection lost while the instance slept has to be rebuilt here or
+        # every subsequent request 503s for the life of the instance.
+        if serverless.ON_SERVERLESS:
+            await db_module.ensure_connected()
+    if not db_module.ready and request.url.path not in _DB_FREE_PATHS:
         return JSONResponse(
             status_code=503,
             content={
                 "detail": {
                     "message": "The database is unavailable — the API is running but "
                                "cannot reach MongoDB.",
-                    "hint": f"Start MongoDB ({db_module.MONGODB_URI}); the API reconnects "
+                    "hint": f"Start MongoDB ({db_module.safe_uri()}); the API reconnects "
                             "on its own, no restart needed.",
                 }
             },
         )
+    # No-op off serverless. There, this is what actually runs the escalation,
+    # trip, call and bounty sweeps — awaited, because a task left to finish
+    # after the response is written does not survive the instance freezing.
+    await serverless.nudge()
     return await call_next(request)
 
 
@@ -168,6 +196,9 @@ app.include_router(
 app.include_router(
     golden.router, prefix="/api", tags=["Module 3.3 — Golden Donor Verification"]
 )
+app.include_router(
+    bounty.router, prefix="/api", tags=["Module 3.4 — Ride Community Bounty"]
+)
 app.include_router(cbc_triage.router, prefix="/api", tags=["CBC Triage"])
 app.include_router(admin.router, prefix="/api", tags=["Admin — Role & Access Management"])
 
@@ -191,7 +222,7 @@ async def database_unavailable(request: Request, exc: Exception):
             "detail": {
                 "message": "The database is unavailable — the API is running but cannot "
                            "reach MongoDB.",
-                "hint": f"Check that MongoDB is running on {db_module.MONGODB_URI}.",
+                "hint": f"Check that MongoDB is running on {db_module.safe_uri()}.",
                 "error": str(exc)[:300],
             }
         },
@@ -213,8 +244,12 @@ async def health():
         content={
             "api": "ok",
             "database": "ok" if ok else "unreachable",
-            "database_uri": db_module.MONGODB_URI,
+            "database_uri": db_module.safe_uri(),
             "error": error,
+            # Which of the two sweep strategies is live. On a serverless host
+            # the timed guarantees in the feature docs do not hold, and that
+            # should be visible here rather than inferred from behaviour.
+            "sweeps": serverless.status(),
         },
     )
 

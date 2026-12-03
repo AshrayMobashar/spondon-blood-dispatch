@@ -26,6 +26,7 @@ const EnRoute = lazyPage(() => import('./pages/donor/EnRoute.jsx'))
 const DonorProfile = lazyPage(() => import('./pages/donor/DonorProfile.jsx'))
 const GoldenDonor = lazyPage(() => import('./pages/donor/GoldenDonor.jsx'))
 const IncomingRequests = lazyPage(() => import('./pages/donor/IncomingRequests.jsx'))
+const RideBounties = lazyPage(() => import('./pages/donor/RideBounties.jsx'))
 const Ashray3 = lazyPage(() => import('./pages/Ashray3.jsx'))
 const GeoRipple = lazyPage(() => import('./pages/admin/GeoRipple.jsx'))
 const PingLog = lazyPage(() => import('./pages/admin/PingLog.jsx'))
@@ -68,6 +69,7 @@ function App() {
       <Route path="/donor/requests" element={<IncomingRequests />} />
       <Route path="/donor/en-route" element={<EnRoute />} />
       <Route path="/donor/en-route/:requestId" element={<EnRoute />} />
+      <Route path="/donor/bounties" element={<RideBounties />} />
 
       {/* Admin console (real backend + JWT) */}
       <Route path="/admin" element={<AdminConsole />} />

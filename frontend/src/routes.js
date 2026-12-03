@@ -58,6 +58,7 @@ export const routeGroups = [
       { to: '/donor/records', key: 'nav.records', label: 'Update Records', icon: ClipboardEdit },
       { to: '/donor/weight', key: 'nav.weight', label: 'Weight Validation', icon: Scale },
       { to: '/donor/en-route', key: 'nav.enRoute', label: 'En-Route Sharing', icon: PhoneCall },
+      { to: '/donor/bounties', key: 'nav.bounties', label: 'Ride Bounties', icon: Navigation },
       { to: '/donor/golden', key: 'nav.golden', label: 'Golden Donor Status', icon: Award },
     ],
   },

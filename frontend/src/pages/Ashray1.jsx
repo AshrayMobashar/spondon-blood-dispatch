@@ -13,7 +13,7 @@ import { configApi, donorApi, requestApi } from '../lib/api.js'
 import { useSession } from '../lib/session.js'
 import { useLiveRefresh } from '../lib/realtime.js'
 import CommuteMap from '../components/CommuteMap.jsx'
-import TopBar from '../components/TopBar.jsx'
+import Shell from '../components/Shell.jsx'
 
 /* ── Small building blocks ───────────────────────────────────────── */
 function Toggle({ on, color = 'bg-donor', onChange, disabled }) {
@@ -377,39 +377,28 @@ export default function Ashray1() {
       ]
 
   return (
-    <div className="relative min-h-screen overflow-hidden bg-ink text-white">
-      {/* Ambient glows */}
-      <div className="pointer-events-none absolute -left-12 -top-60 h-[486px] w-[400px] rounded-full bg-primary opacity-[0.04] blur-[40px]" />
-      <div className="pointer-events-none absolute left-[840px] top-[280px] size-[500px] rounded-full bg-donor opacity-5 blur-[50px]" />
-      <div className="pointer-events-none absolute left-[680px] top-[200px] size-[300px] rounded-full bg-admin opacity-[0.04] blur-[35px]" />
-
-      {/* Top bar */}
-      {/* Shared top bar: brings the navigation menu this page used to lack,
-          and on phones moves these chips into that menu instead of letting
-          them run off the right edge. */}
-      <TopBar
-        panel="DONOR PANEL"
-        panelColor="primary"
-        right={
-          <>
-            <Chip>
-              <span className={`size-2 rounded-full ${elig?.eligible ? 'bg-success' : 'bg-warning'}`} />
-              {elig?.eligible ? 'Live Dispatch Active' : 'Paused — not eligible'}
-            </Chip>
-            <Chip>
-              <img src={userIcon} alt="" className="size-3.5" />
-              {donor?.name}
-              <span className="font-bold text-primary">{donor?.blood_type}</span>
-            </Chip>
-            <Chip>
-              <img src={pingsIcon} alt="" className="size-3.5" />
-              <span className="font-semibold text-warning">{weekPings} pings this week</span>
-            </Chip>
-          </>
-        }
-      />
-
-      <div className="relative z-10 flex flex-col lg:flex-row">
+    <Shell
+      panel="DONOR PANEL"
+      panelColor="donor"
+      right={
+        <>
+          <Chip>
+            <span className={`size-2 rounded-full ${elig?.eligible ? 'bg-success' : 'bg-warning'}`} />
+            {elig?.eligible ? 'Live Dispatch Active' : 'Paused — not eligible'}
+          </Chip>
+          <Chip>
+            <img src={userIcon} alt="" className="size-3.5" />
+            {donor?.name}
+            <span className="font-bold text-primary">{donor?.blood_type}</span>
+          </Chip>
+          <Chip>
+            <img src={pingsIcon} alt="" className="size-3.5" />
+            <span className="font-semibold text-warning">{weekPings} pings this week</span>
+          </Chip>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-6 lg:flex-row">
         {/* Sidebar */}
         <aside className="w-full shrink-0 border-b border-line lg:w-[340px] lg:border-b-0 lg:border-r">
           <div className="border-b border-line px-5 py-5">
@@ -1058,6 +1047,6 @@ export default function Ashray1() {
           </div>
         </main>
       </div>
-    </div>
+    </Shell>
   )
 }

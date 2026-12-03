@@ -174,4 +174,6 @@ export default {
   "notFound.title": "Page not found",
   "notFound.home": "Go home",
   "net.down": "Can't reach Spondon right now. Check your internet connection and try again.",
+  "common.logout": "Log out",
+  "nav.bounties": "Ride Bounties",
 }
