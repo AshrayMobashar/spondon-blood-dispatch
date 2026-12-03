@@ -1,8 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
-import { Link } from 'react-router-dom'
 import { requestApi, adminApi } from '../lib/api.js'
 
-import logo from '../assets/icons/logo.svg'
+import TopBar from '../components/TopBar.jsx'
 import shieldLock from '../assets/icons/shield-lock.svg'
 import lock from '../assets/icons/lock.svg'
 import shieldCheck from '../assets/icons/shield-check.svg'
@@ -234,31 +233,17 @@ export default function Ashray2() {
       <div className="pointer-events-none absolute left-[502px] top-[694px] size-[300px] rounded-full bg-admin opacity-[0.04] blur-[25px]" />
 
       {/* Top bar */}
-      <header className="relative z-20 border-b border-line">
-        <div className="flex h-[61px] items-center justify-between gap-4 px-4 sm:px-6">
-          <div className="flex items-center gap-4">
-            <Link to="/" className="flex items-center gap-3">
-              <span className="grid size-8 place-items-center rounded-lg bg-primary">
-                <img src={logo} alt="" className="size-[18px]" />
-              </span>
-              <span className="text-xl font-bold tracking-tight">Spondon</span>
-            </Link>
-            <span className="rounded-full border border-primary/30 bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary">
-              SYSTEM CORE
-            </span>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="hidden items-center gap-2 rounded-full border border-line bg-card px-3 py-1.5 text-xs text-text-muted sm:inline-flex">
-              <span className="size-[7px] rounded-full bg-success" />
-              Live Dispatch Active
-            </span>
-            <span className="inline-flex items-center gap-2 rounded-full border border-line bg-card px-3 py-1.5 text-xs text-text-muted">
-              <img src={adminUser} alt="" className="size-3.5" />
-              Admin
-            </span>
-          </div>
-        </div>
-      </header>
+      {/* Shared top bar: the custom header here had no menu, a dead end. */}
+      <TopBar
+        panel="SYSTEM CORE"
+        panelColor="primary"
+        right={
+          <span className="inline-flex items-center gap-2 rounded-full border border-line bg-card px-3 py-1.5 text-xs text-text-muted">
+            <img src={adminUser} alt="" className="size-3.5" />
+            Admin
+          </span>
+        }
+      />
 
       <main className="relative z-10 mx-auto max-w-[1256px] px-4 py-6 sm:px-6">
         {/* Page heading */}
@@ -290,8 +275,12 @@ export default function Ashray2() {
           ))}
         </div>
 
-        {/* Stat cards */}
-        <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {/* Stat cards. Fixed sample values from the design, not live data:
+            labelled so nobody reads 247 as today's real lock count. */}
+        <p className="mt-6 text-[11px] font-semibold uppercase tracking-wide text-text-faint">
+          Sample figures · the live demo below uses real requests
+        </p>
+        <div className="mt-2 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {stats.map((s) => (
             <div
               key={s.label}

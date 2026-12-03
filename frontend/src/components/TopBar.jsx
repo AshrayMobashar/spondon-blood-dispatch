@@ -4,6 +4,8 @@ import { Menu } from 'lucide-react'
 import logo from '../assets/icons/logo.svg'
 import { accents } from './accents.js'
 import SiteMenu from './SiteMenu.jsx'
+import LanguageToggle from './LanguageToggle.jsx'
+import { useT } from '../lib/i18n.js'
 
 /** Reusable top navigation bar.
  *  panel       – small badge label next to the logo (e.g. "DONOR PANEL")
@@ -13,6 +15,7 @@ import SiteMenu from './SiteMenu.jsx'
 export default function TopBar({ panel, panelColor = 'primary', right }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const a = accents[panelColor]
+  const t = useT()
 
   return (
     <>
@@ -23,7 +26,7 @@ export default function TopBar({ panel, panelColor = 'primary', right }) {
               type="button"
               onClick={() => setMenuOpen(true)}
               className="grid size-9 place-items-center rounded-lg border border-line text-text-muted transition-colors hover:text-white"
-              aria-label="Open menu"
+              aria-label={t('common.openMenu')}
             >
               <Menu className="size-4" />
             </button>
@@ -44,18 +47,24 @@ export default function TopBar({ panel, panelColor = 'primary', right }) {
             )}
           </div>
 
+          {/* Phones have no room for these chips beside the logo; below `sm`
+              they move into the menu drawer (see SiteMenu `extra`). */}
           <div className="flex items-center gap-2 sm:gap-3">
-            {right ?? (
-              <span className="inline-flex items-center gap-2 rounded-full border border-line bg-card px-3 py-1.5 text-xs text-text-muted">
-                <span className="size-2 rounded-full bg-success" />
-                Live Dispatch Active
-              </span>
-            )}
+            {/* Always visible, phones included: it is how a Bangla reader gets in. */}
+            <LanguageToggle />
+            <div className="hidden items-center gap-2 sm:flex sm:gap-3">
+              {right ?? (
+                <span className="inline-flex items-center gap-2 rounded-full border border-line bg-card px-3 py-1.5 text-xs text-text-muted">
+                  <span className="size-2 rounded-full bg-success" />
+                  {t('common.liveDispatch')}
+                </span>
+              )}
+            </div>
           </div>
         </div>
       </header>
 
-      <SiteMenu open={menuOpen} onClose={() => setMenuOpen(false)} />
+      <SiteMenu open={menuOpen} onClose={() => setMenuOpen(false)} extra={right} />
     </>
   )
 }

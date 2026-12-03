@@ -3,12 +3,15 @@ import { Link, NavLink } from 'react-router-dom'
 import { Menu } from 'lucide-react'
 import logo from '../assets/icons/logo.svg'
 import SiteMenu from './SiteMenu.jsx'
+import LanguageToggle from './LanguageToggle.jsx'
+import { useT } from '../lib/i18n.js'
 
 const pill =
   'inline-flex items-center rounded-full border border-line bg-card px-4 py-1.5 text-xs text-text-muted transition-colors hover:text-white'
 
 export default function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false)
+  const t = useT()
   return (
     <>
       <header className="sticky top-0 z-40 border-b border-line bg-ink/95 backdrop-blur">
@@ -18,7 +21,7 @@ export default function Navbar() {
               type="button"
               onClick={() => setMenuOpen(true)}
               className="grid size-9 place-items-center rounded-lg border border-line text-text-muted transition-colors hover:text-white"
-              aria-label="Open menu"
+              aria-label={t('common.openMenu')}
             >
               <Menu className="size-4" />
             </button>
@@ -38,16 +41,17 @@ export default function Navbar() {
           <div className="flex items-center gap-2 sm:gap-3">
             <span className="hidden items-center gap-2 rounded-full border border-line bg-card px-4 py-1.5 text-xs text-text-muted md:inline-flex">
               <span className="size-2 rounded-full bg-success" />
-              Live Dispatch Active
+              {t('common.liveDispatch')}
             </span>
-            <NavLink to="/login" className={pill}>
-              Sign In
+            <LanguageToggle />
+            <NavLink to="/login" className={`hidden sm:inline-flex ${pill}`}>
+              {t('common.signIn')}
             </NavLink>
             <NavLink
               to="/register"
               className="inline-flex items-center rounded-full bg-primary px-4 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-primary/90"
             >
-              Register
+              {t('common.register')}
             </NavLink>
           </div>
         </nav>

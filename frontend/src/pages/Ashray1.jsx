@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Loader2 } from 'lucide-react'
-import logo from '../assets/icons/logo.svg'
 import userIcon from '../assets/icons/user.svg'
 import pingsIcon from '../assets/icons/pings.svg'
 import controlCenter from '../assets/icons/control-center.svg'
@@ -12,7 +11,9 @@ import gps from '../assets/icons/gps.svg'
 import dnd from '../assets/icons/dnd.svg'
 import { configApi, donorApi, requestApi } from '../lib/api.js'
 import { useSession } from '../lib/session.js'
+import { useLiveRefresh } from '../lib/realtime.js'
 import CommuteMap from '../components/CommuteMap.jsx'
+import TopBar from '../components/TopBar.jsx'
 
 /* ── Small building blocks ───────────────────────────────────────── */
 function Toggle({ on, color = 'bg-donor', onChange, disabled }) {
@@ -111,12 +112,15 @@ export default function Ashray1() {
       .catch(() => {})
   }, [load])
 
-  // Fresh emergencies appear without a reload — poll the map feed every 20 s.
-  useEffect(() => {
-    if (!account) return undefined
-    const id = setInterval(loadPings, 20_000)
-    return () => clearInterval(id)
-  }, [account, loadPings])
+  // Fresh emergencies appear without a reload: the public city feed announces
+  // every finished broadcast and every request taken, and the map re-fetches.
+  // (Replaces a 20 s poll; a slow fallback poll remains inside the hook.)
+  useLiveRefresh({
+    path: '/ws/dispatch',
+    events: ['broadcast_complete', 'donor_secured', 'escalated'],
+    onRefresh: loadPings,
+    enabled: !!account,
+  })
 
   // Local wall-clock time in the deployment's zone — the same basis the
   // backend evaluates the sleep window against.
@@ -380,20 +384,14 @@ export default function Ashray1() {
       <div className="pointer-events-none absolute left-[680px] top-[200px] size-[300px] rounded-full bg-admin opacity-[0.04] blur-[35px]" />
 
       {/* Top bar */}
-      <header className="relative z-20 border-b border-line">
-        <div className="flex h-16 items-center justify-between gap-4 px-8">
-          <div className="flex items-center gap-4">
-            <Link to="/" className="flex items-center gap-3">
-              <span className="grid size-8 place-items-center rounded-lg bg-primary">
-                <img src={logo} alt="" className="size-[18px]" />
-              </span>
-              <span className="text-xl font-bold tracking-tight">Spondon</span>
-            </Link>
-            <span className="rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
-              DONOR PANEL
-            </span>
-          </div>
-          <div className="flex items-center gap-3">
+      {/* Shared top bar: brings the navigation menu this page used to lack,
+          and on phones moves these chips into that menu instead of letting
+          them run off the right edge. */}
+      <TopBar
+        panel="DONOR PANEL"
+        panelColor="primary"
+        right={
+          <>
             <Chip>
               <span className={`size-2 rounded-full ${elig?.eligible ? 'bg-success' : 'bg-warning'}`} />
               {elig?.eligible ? 'Live Dispatch Active' : 'Paused — not eligible'}
@@ -407,9 +405,9 @@ export default function Ashray1() {
               <img src={pingsIcon} alt="" className="size-3.5" />
               <span className="font-semibold text-warning">{weekPings} pings this week</span>
             </Chip>
-          </div>
-        </div>
-      </header>
+          </>
+        }
+      />
 
       <div className="relative z-10 flex flex-col lg:flex-row">
         {/* Sidebar */}
@@ -833,7 +831,7 @@ export default function Ashray1() {
                       <span className="flex items-center gap-1.5">
                         <span className="size-2 rounded-full bg-success" /> your live GPS
                       </span>
-                      <span className="ml-auto text-[#4b5563]">© OpenStreetMap · CARTO</span>
+                      <span className="ml-auto text-[#4b5563]">© OpenStreetMap</span>
                     </div>
 
                     {editing && (

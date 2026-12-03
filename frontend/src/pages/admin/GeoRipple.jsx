@@ -167,7 +167,9 @@ export default function GeoRipple() {
             Request
           </span>
           <Select value={selectedId} onChange={(e) => setSelectedId(e.target.value)}>
-            {requests.length === 0 && <option value="">No requests in the database</option>}
+            {requests.length === 0 && (
+              <option value="">{error ? 'Could not load requests (see the error above)' : 'No requests in the database'}</option>
+            )}
             {requests.map((r) => (
               <option key={r.id} value={r.id}>
                 {r.patient_name} · {r.blood_type} · {r.hospital} ({r.status})
@@ -320,9 +322,10 @@ export default function GeoRipple() {
                 </>
               ) : (
                 <>
-                  no Maps API key is configured on this deployment, so distances fall back to
-                  great-circle. Set <code>GOOGLE_MAPS_API_KEY</code> to use real driving-route
-                  distance across rivers.
+                  off. Distances are measured in a straight line, which works fine for the
+                  demo. This is optional and only changes how distance is calculated; the
+                  maps don&apos;t need a key. To count driving routes across rivers instead, set{' '}
+                  <code>GOOGLE_MAPS_API_KEY</code> on the backend.
                 </>
               )}
             </div>

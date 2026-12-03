@@ -12,9 +12,14 @@ import { useEffect, useRef, useState } from 'react'
 const HTTP_BASE = import.meta.env.VITE_API_URL || 'http://localhost:1184'
 const WS_BASE = HTTP_BASE.replace(/^http/, 'ws')
 
-/** Open the feed for one request, or the city-wide feed when `requestId` is null. */
-export function openDispatchFeed(requestId, onEvent) {
-  const url = `${WS_BASE}/ws/dispatch${requestId ? `?request_id=${requestId}` : ''}`
+/** Open a reconnecting socket to `path` (e.g. "/ws/dispatch?…").
+ *
+ *  Emits synthetic `socket_open` / `socket_closed` events alongside the
+ *  server's own. Close codes 4401/4403 mean "not allowed": retrying would only
+ *  hammer the server, so the socket gives up and reports `socket_denied`.
+ */
+export function openSocket(path, onEvent) {
+  const url = `${WS_BASE}${path}`
   let socket = null
   let retry = null
   let closed = false
@@ -32,11 +37,15 @@ export function openDispatchFeed(requestId, onEvent) {
       try {
         onEvent(JSON.parse(msg.data))
       } catch {
-        /* a malformed frame must not tear the radar down */
+        /* a malformed frame must not tear the page down */
       }
     }
-    socket.onclose = () => {
+    socket.onclose = (e) => {
       if (closed) return
+      if (e.code === 4401 || e.code === 4403) {
+        onEvent({ event: 'socket_denied', code: e.code, reason: e.reason })
+        return
+      }
       onEvent({ event: 'socket_closed' })
       // Back off, but stay responsive: an emergency is exactly when the tab
       // must not be left silently disconnected.
@@ -53,6 +62,63 @@ export function openDispatchFeed(requestId, onEvent) {
     clearTimeout(retry)
     socket?.close()
   }
+}
+
+/** Open the feed for one request, or the city-wide feed when `requestId` is null. */
+export function openDispatchFeed(requestId, onEvent) {
+  return openSocket(`/ws/dispatch${requestId ? `?request_id=${requestId}` : ''}`, onEvent)
+}
+
+/**
+ * Reload a page's data the moment the server says it changed, instead of
+ * polling on a timer.
+ *
+ * `onRefresh` is the page's existing loader. It runs when one of `events`
+ * arrives, and again after any reconnect, since signals sent while the socket
+ * was down are lost. A slow fallback poll keeps the page correct even if
+ * sockets are blocked (some networks and serverless hosts drop them): every
+ * `fallbackMs` while live, every `offlineMs` while not.
+ *
+ * Returns `live`: true while the socket is connected, for a status badge.
+ */
+export function useLiveRefresh({
+  path, events, onRefresh, enabled = true, fallbackMs = 60_000, offlineMs = 15_000,
+}) {
+  const [live, setLive] = useState(false)
+  const refreshRef = useRef(onRefresh)
+  refreshRef.current = onRefresh
+  const eventKey = events.join(',')
+
+  useEffect(() => {
+    if (!enabled || !path) return undefined
+    const wanted = new Set(eventKey.split(','))
+    let wasDown = false
+    const close = openSocket(path, (e) => {
+      if (e.event === 'socket_open') {
+        setLive(true)
+        if (wasDown) refreshRef.current?.()   // catch up on what we missed
+        wasDown = false
+      } else if (e.event === 'socket_closed' || e.event === 'socket_denied') {
+        setLive(false)
+        wasDown = true
+      } else if (wanted.has(e.event)) {
+        refreshRef.current?.()
+      }
+    })
+    return () => {
+      close()
+      setLive(false)
+    }
+  }, [path, eventKey, enabled])
+
+  // Safety-net poll, slower while the socket is doing the work.
+  useEffect(() => {
+    if (!enabled) return undefined
+    const id = setInterval(() => refreshRef.current?.(), live ? fallbackMs : offlineMs)
+    return () => clearInterval(id)
+  }, [enabled, live, fallbackMs, offlineMs])
+
+  return live
 }
 
 /**

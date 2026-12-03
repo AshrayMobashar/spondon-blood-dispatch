@@ -9,7 +9,7 @@ const roles = [
     icon: Droplet,
     accent: 'primary',
     title: 'Patient / Family',
-    body: 'Submit emergency blood requests, upload the doctor’s slip, and track your donor in real time.',
+    body: 'File an emergency blood request with no verification code, upload the doctor’s slip, and track your donor in real time.',
   },
   {
     to: '/register/donor',

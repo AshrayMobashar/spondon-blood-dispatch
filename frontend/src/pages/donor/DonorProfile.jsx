@@ -15,8 +15,12 @@ export default function DonorProfile() {
   const [name, setName] = useState('')
   const [address, setAddress] = useState('')
   const [golden, setGolden] = useState(null)
-  
+  const [loadError, setLoadError] = useState(null)
+  const [attempt, setAttempt] = useState(0)
+
   useEffect(() => {
+    setLoading(true)
+    setLoadError(null)
     authApi.me()
       .then((res) => {
         setData(res.account)
@@ -26,6 +30,9 @@ export default function DonorProfile() {
       })
       .catch((err) => {
         if (err.status === 401) navigate('/login')
+        // Without the real values the form would be blank, and saving it would
+        // overwrite the donor's name with nothing. Show the error instead.
+        else setLoadError(err.message)
         setLoading(false)
       })
 
@@ -35,7 +42,7 @@ export default function DonorProfile() {
       .me()
       .then((res) => setGolden(res.badge))
       .catch(() => setGolden(null))
-  }, [navigate])
+  }, [navigate, attempt])
 
   const save = async (e) => {
     e.preventDefault()
@@ -55,6 +62,18 @@ export default function DonorProfile() {
       <Shell panel="DONOR TERMINAL" panelColor="donor">
         <div className="flex h-64 items-center justify-center">
           <Loader2 className="size-6 animate-spin text-donor" />
+        </div>
+      </Shell>
+    )
+  }
+
+  if (loadError) {
+    return (
+      <Shell panel="DONOR TERMINAL" panelColor="donor">
+        <div role="alert" className="mx-auto mt-10 max-w-md rounded-xl border border-primary/30 bg-primary/10 p-6 text-center">
+          <p className="text-sm font-bold text-primary">Couldn&apos;t load your profile</p>
+          <p className="mt-1 text-xs text-text-muted">{loadError}</p>
+          <Button className="mt-4" onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
         </div>
       </Shell>
     )

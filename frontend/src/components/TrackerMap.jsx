@@ -1,7 +1,7 @@
 /** TrackerMap — the family's live view of the donor coming towards them.
  *
- *  Same rendering approach as CommuteMap: OpenStreetMap data through CARTO's
- *  dark tiles (free, no API key, and it sits inside the app's palette), with
+ *  Same rendering approach as CommuteMap: OpenStreetMap tiles darkened to the
+ *  app's palette (free, no API key; see lib/mapTiles.js), with
  *  Leaflet driven imperatively from effects. React owns the data, Leaflet owns
  *  the canvas.
  *
@@ -15,6 +15,7 @@
 import { useEffect, useRef } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
+import { addBaseTiles } from '../lib/mapTiles.js'
 
 const DHAKA = [23.78, 90.39]
 
@@ -84,10 +85,7 @@ export default function TrackerMap({
     if (map.current || !holder.current) return
     map.current = L.map(holder.current, { zoomControl: true, attributionControl: true })
       .setView(DHAKA, 12)
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
-      maxZoom: 19,
-    }).addTo(map.current)
+    addBaseTiles(map.current)
     layer.current = L.layerGroup().addTo(map.current)
 
     return () => {
