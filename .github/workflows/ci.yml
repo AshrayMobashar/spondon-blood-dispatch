@@ -40,10 +40,8 @@ jobs:
   smoke-test:
     name: End-to-end smoke test
     runs-on: ubuntu-latest
-    # Four route-ping assertions (ALREADY_PINGED) fail on main today and are
-    # tracked separately. Until they are fixed this job reports but does not
-    # block a merge; flip this to false once smoke_test.py is fully green.
-    continue-on-error: true
+    # Known failures are listed in backend/scripts/smoke_known_failures.txt;
+    # scripts/smoke_ci.py fails the job only on a failure not on that list.
     services:
       mongo:
         image: mongo:7
@@ -79,7 +77,7 @@ jobs:
           python -m uvicorn app.main:app --port 1184 > api.log 2>&1 &
           for i in $(seq 1 30); do curl -sf http://localhost:1184/api/health && exit 0; sleep 1; done
           cat api.log; exit 1
-      - run: python smoke_test.py
+      - run: python scripts/smoke_ci.py
       - name: API log on failure
         if: failure()
         run: cat api.log

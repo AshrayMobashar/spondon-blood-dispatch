@@ -216,7 +216,15 @@ async def main() -> int:
         # ── Module 2.3 — Doctor's-slip OCR gate ─────────────────────
         section("M2F3 — Doctor's-Slip OCR Verification")
 
-        px = base64.b64encode(bytes.fromhex("ffd8ffe000104a46494600010100000100010000ffd9")).decode()
+        # A minimal JPEG with this run's timestamp in a comment segment (FFFE),
+        # so a second run against the same database is not rejected by the
+        # duplicate-slip check before it can test the human-review path.
+        _note = f"smoke {now.isoformat()}".encode()
+        px = base64.b64encode(
+            bytes.fromhex("ffd8ffe000104a46494600010100000100010000")
+            + bytes.fromhex("fffe") + (len(_note) + 2).to_bytes(2, "big") + _note
+            + bytes.fromhex("ffd9")
+        ).decode()
         req = (await c.post("/api/requests", json={
             "patient_name": "Slip Test", "hospital": "Dhaka Medical College",
             "blood_type": "O+", "component": "PLATELETS", "severity": "CRITICAL",
