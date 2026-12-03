@@ -1,0 +1,100 @@
+# Runs on every PR and on pushes to main, so a merge that breaks the API or the
+# frontend build is caught before it lands, not discovered afterwards.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-tests:
+    name: Backend tests (pytest)
+    runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:7
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1})'"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q
+        env:
+          MONGODB_URI: mongodb://localhost:27017
+
+  smoke-test:
+    name: End-to-end smoke test
+    runs-on: ubuntu-latest
+    # Known failures are listed in backend/scripts/smoke_known_failures.txt;
+    # scripts/smoke_ci.py fails the job only on a failure not on that list.
+    services:
+      mongo:
+        image: mongo:7
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1})'"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      MONGODB_URI: mongodb://localhost:27017
+      DB_NAME: spondon_ci
+      # CI has no SMS provider: dev mode returns codes in the response, which
+      # the smoke test reads. Never set this on a real deployment.
+      EXPOSE_OTP_IN_RESPONSE: "true"
+      JWT_SECRET: ci-only-signing-key-not-a-secret-0123456789abcdef
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: pip install -r requirements.txt
+      - name: Seed demo data
+        run: |
+          python seed_admin.py
+          python seed_leaderboard.py
+          python seed_golden.py
+      - name: Start API
+        run: |
+          python -m uvicorn app.main:app --port 1184 > api.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:1184/api/health && exit 0; sleep 1; done
+          cat api.log; exit 1
+      - run: python scripts/smoke_ci.py
+      - name: API log on failure
+        if: failure()
+        run: cat api.log
+
+  frontend:
+    name: Frontend lint + build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build

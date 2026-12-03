@@ -4,7 +4,9 @@ import { Menu, LogOut } from 'lucide-react'
 import logo from '../assets/icons/logo.svg'
 import { accents } from './accents.js'
 import SiteMenu from './SiteMenu.jsx'
+import LanguageToggle from './LanguageToggle.jsx'
 import { getToken, getUserToken } from '../lib/api.js'
+import { useT } from '../lib/i18n.js'
 
 /** Reusable top navigation bar.
  *  panel       – small badge label next to the logo (e.g. "DONOR PANEL")
@@ -14,7 +16,8 @@ import { getToken, getUserToken } from '../lib/api.js'
 export default function TopBar({ panel, panelColor = 'primary', right }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const a = accents[panelColor]
-  
+  const t = useT()
+
   const isLoggedIn = Boolean(getUserToken() || getToken())
 
   return (
@@ -27,7 +30,7 @@ export default function TopBar({ panel, panelColor = 'primary', right }) {
                 type="button"
                 onClick={() => setMenuOpen(true)}
                 className="grid size-9 place-items-center rounded-lg border border-line text-text-muted transition-colors hover:text-white"
-                aria-label="Open menu"
+                aria-label={t('common.openMenu')}
               >
                 <Menu className="size-4" />
               </button>
@@ -50,17 +53,26 @@ export default function TopBar({ panel, panelColor = 'primary', right }) {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
-            {right ?? (
-              <span className="inline-flex items-center gap-2 rounded-full border border-line bg-card px-3 py-1.5 text-xs text-text-muted">
-                <span className="size-2 rounded-full bg-success" />
-                Live Dispatch Active
-              </span>
-            )}
-            
+            {/* Always visible, phones included: it is how a Bangla reader gets in. */}
+            <LanguageToggle />
+
+            {/* Phones have no room for these chips beside the logo; below `sm`
+                they move into the menu drawer (see SiteMenu `extra`). */}
+            <div className="hidden items-center gap-2 sm:flex sm:gap-3">
+              {right ?? (
+                <span className="inline-flex items-center gap-2 rounded-full border border-line bg-card px-3 py-1.5 text-xs text-text-muted">
+                  <span className="size-2 rounded-full bg-success" />
+                  {t('common.liveDispatch')}
+                </span>
+              )}
+            </div>
+
+            {/* Kept outside the hidden wrapper: signing out must work on a phone. */}
             {isLoggedIn && (
               <button
                 type="button"
-                title="Log out"
+                title={t('common.logout')}
+                aria-label={t('common.logout')}
                 onClick={() => {
                   window.localStorage.removeItem('spondon_user_token')
                   window.localStorage.removeItem('spondon_user')
@@ -68,7 +80,7 @@ export default function TopBar({ panel, panelColor = 'primary', right }) {
                   window.localStorage.removeItem('spondon_admin')
                   window.location.href = '/login'
                 }}
-                className="ml-2 grid size-9 place-items-center rounded-full border border-line bg-card text-text-muted transition-colors hover:border-primary/50 hover:bg-primary/10 hover:text-primary"
+                className="grid size-9 place-items-center rounded-full border border-line bg-card text-text-muted transition-colors hover:border-primary/50 hover:bg-primary/10 hover:text-primary sm:ml-2"
               >
                 <LogOut className="size-4" />
               </button>
@@ -77,7 +89,7 @@ export default function TopBar({ panel, panelColor = 'primary', right }) {
         </div>
       </header>
 
-      {isLoggedIn && <SiteMenu open={menuOpen} onClose={() => setMenuOpen(false)} />}
+      {isLoggedIn && <SiteMenu open={menuOpen} onClose={() => setMenuOpen(false)} extra={right} />}
     </>
   )
 }

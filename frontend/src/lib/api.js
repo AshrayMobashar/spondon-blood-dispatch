@@ -7,6 +7,8 @@
  *  user token is never accidentally sent to an admin endpoint.
  */
 
+import { initialLang, translate } from './i18n.js'
+
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:1184'
 
 const TOKEN_KEY = 'spondon_admin_token'
@@ -81,10 +83,10 @@ async function request(path, { method = 'GET', body, auth = 'admin' } = {}) {
       body: body ? JSON.stringify(body) : undefined,
     })
   } catch {
-    throw new ApiError(
-      `Cannot reach the backend at ${BASE} — start it with "python -m app.main" in backend/.`,
-      0,
-    )
+    // The developer's hint goes to the console; the person using the app gets
+    // a sentence they can act on, in their language.
+    console.warn(`[Spondon] cannot reach the API at ${BASE}. Is it running? (python -m app.main in backend/)`)
+    throw new ApiError(translate(initialLang(), 'net.down'), 0)
   }
 
   if (res.status === 401 && auth) {
@@ -131,8 +133,22 @@ export const authApi = {
       auth: false,
       body: { phone, purpose, pending_request: pendingRequest },
     }),
+  /** What happened to the SMS behind a code request (queued → sent/delivered/failed). */
+  otpDelivery: (ref) =>
+    request(`/auth/otp/delivery/${encodeURIComponent(ref)}`, { auth: false }),
   verifyOtp: (phone, code) =>
     request('/auth/otp/verify', { method: 'POST', auth: false, body: { phone, code } }),
+  /** The emergency path — no code at all. The request is filed on the spot and
+   *  the doctor's slip, not an OTP, is what releases it to donors. A number
+   *  that is new to Spondon gets a session back; one that already has an
+   *  account does not, because typing a number must never be a way to log in
+   *  as its owner. */
+  emergency: (phone, name, emergencyRequest) =>
+    request('/auth/emergency', {
+      method: 'POST',
+      auth: false,
+      body: { phone, name: name || null, request: emergencyRequest },
+    }),
   register: (payload) =>
     request('/auth/register', { method: 'POST', auth: false, body: payload }),
   me: () => request('/auth/me', { auth: 'user' }),

@@ -95,9 +95,11 @@ class DispatchFeed:
     # feed. The two channels cannot leak into each other by accident, because
     # nothing in `emit` knows these rooms exist.
 
-    async def join_room(self, ws: WebSocket, room: str) -> str:
-        """Join an explicitly-named room. The caller has already authorised it."""
-        await ws.accept()
+    async def join_room(self, ws: WebSocket, room: str, *, accept: bool = True) -> str:
+        """Join an explicitly-named room. The caller has already authorised it.
+        `accept=False` when the caller accepted earlier (first-frame auth)."""
+        if accept:
+            await ws.accept()
         async with self._lock:
             self._rooms.setdefault(room, set()).add(ws)
         log.info("Private client joined %s (%d watching)", room, len(self._rooms[room]))
@@ -164,6 +166,27 @@ class DispatchFeed:
 def trip_room(request_id: str) -> str:
     """Room name for one request's private tracker feed."""
     return f"trip:{request_id}"
+
+
+def donor_room(donor_id: str) -> str:
+    """One donor's private inbox feed: their requests-to-answer changed."""
+    return f"donor:{donor_id}"
+
+
+async def notify_inbox(donor_ids, reason: str, request_id: str) -> int:
+    """Tell donors their inbox changed so their screen reloads it now.
+
+    A signal, not the data: the payload is a reason and a request id, and the
+    client re-fetches its own filtered list over the authenticated REST call.
+    Nothing here can show a donor a request they could not already load.
+    """
+    sent = 0
+    for donor_id in {str(d) for d in donor_ids}:
+        sent += await feed.emit_room(
+            donor_room(donor_id), "inbox_changed",
+            {"reason": reason, "request_id": request_id},
+        )
+    return sent
 
 
 def call_room(session_id: str) -> str:

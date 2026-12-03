@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Loader2 } from 'lucide-react'
-import logo from '../assets/icons/logo.svg'
 import userIcon from '../assets/icons/user.svg'
 import pingsIcon from '../assets/icons/pings.svg'
 import controlCenter from '../assets/icons/control-center.svg'
@@ -12,6 +11,7 @@ import gps from '../assets/icons/gps.svg'
 import dnd from '../assets/icons/dnd.svg'
 import { configApi, donorApi, requestApi } from '../lib/api.js'
 import { useSession } from '../lib/session.js'
+import { useLiveRefresh } from '../lib/realtime.js'
 import CommuteMap from '../components/CommuteMap.jsx'
 import Shell from '../components/Shell.jsx'
 
@@ -112,12 +112,15 @@ export default function Ashray1() {
       .catch(() => {})
   }, [load])
 
-  // Fresh emergencies appear without a reload — poll the map feed every 20 s.
-  useEffect(() => {
-    if (!account) return undefined
-    const id = setInterval(loadPings, 20_000)
-    return () => clearInterval(id)
-  }, [account, loadPings])
+  // Fresh emergencies appear without a reload: the public city feed announces
+  // every finished broadcast and every request taken, and the map re-fetches.
+  // (Replaces a 20 s poll; a slow fallback poll remains inside the hook.)
+  useLiveRefresh({
+    path: '/ws/dispatch',
+    events: ['broadcast_complete', 'donor_secured', 'escalated'],
+    onRefresh: loadPings,
+    enabled: !!account,
+  })
 
   // Local wall-clock time in the deployment's zone — the same basis the
   // backend evaluates the sleep window against.
@@ -817,7 +820,7 @@ export default function Ashray1() {
                       <span className="flex items-center gap-1.5">
                         <span className="size-2 rounded-full bg-success" /> your live GPS
                       </span>
-                      <span className="ml-auto text-[#4b5563]">© OpenStreetMap · CARTO</span>
+                      <span className="ml-auto text-[#4b5563]">© OpenStreetMap</span>
                     </div>
 
                     {editing && (

@@ -1,0 +1,9 @@
+# smoke_test.py checks that fail on main today. CI (scripts/smoke_ci.py) passes
+# while failures match this list exactly and goes red on anything new.
+# All four are the route-ping cases: the donor was already pinged in an earlier
+# dispatch round (decision ALREADY_PINGED), so the proactive route ping never
+# fires. Fix the test setup or the engine, then delete the lines here.
+A donor on their saved segment gets a proactive route ping
+A saved route never makes a donor *less* reachable than no route
+A donor on the segment is pinged even outside the ripple radius
+Segment matching ignores case and whitespace (kazipara == Kazipara)

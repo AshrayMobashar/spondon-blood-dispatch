@@ -45,9 +45,21 @@ def phone_for(stamp: str, seq: int) -> str:
     return f"01{seq}{stamp}00"[:11]
 
 
+async def request_otp(c: httpx.AsyncClient, phone: str, purpose: str = "REGISTER") -> httpx.Response:
+    """Ask for a code, waiting out the server's short resend cooldown if hit."""
+    body = {"phone": phone, "purpose": purpose}
+    r = await c.post("/api/auth/otp/request", json=body)
+    if r.status_code == 429:
+        wait = (r.json().get("detail") or {}).get("retry_after_seconds") or 0
+        if 0 < wait <= 60:
+            await asyncio.sleep(wait)
+            r = await c.post("/api/auth/otp/request", json=body)
+    return r
+
+
 async def register(c: httpx.AsyncClient, phone: str, **kw) -> dict:
     """Full OTP registration, returning the auth payload."""
-    r = await c.post("/api/auth/otp/request", json={"phone": phone, "purpose": "REGISTER"})
+    r = await request_otp(c, phone)
     r.raise_for_status()
     code = r.json()["dev_code"]
     r = await c.post("/api/auth/register", json={"phone": phone, "code": code, **kw})
@@ -69,7 +81,7 @@ async def main() -> int:
         section("CW1 — Registration, Authentication & Profile System")
 
         phone_d = phone_for(stamp, 9)
-        r = await c.post("/api/auth/otp/request", json={"phone": phone_d, "purpose": "REGISTER"})
+        r = await request_otp(c, phone_d, "REGISTER")
         otp = r.json()
         check("OTP is issued server-side", r.status_code == 200 and "dev_code" in otp,
               f"{r.status_code} {r.text[:200]}")
@@ -82,7 +94,7 @@ async def main() -> int:
               f"expected 400, got {bad.status_code}")
 
         # Corner case: implausible weight at sign-up is refused.
-        r = await c.post("/api/auth/otp/request", json={"phone": phone_d, "purpose": "REGISTER"})
+        r = await request_otp(c, phone_d, "REGISTER")
         code = r.json()["dev_code"]
         r = await c.post("/api/auth/register", json={
             "phone": phone_d, "code": code, "name": "Typo Donor",
@@ -117,7 +129,7 @@ async def main() -> int:
         # A verified-but-unregistered number finishes sign-up on the ticket it
         # was handed, so one sign-up never costs two SMS messages.
         phone_t = phone_for(stamp, 5)
-        r = await c.post("/api/auth/otp/request", json={"phone": phone_t, "purpose": "LOGIN"})
+        r = await request_otp(c, phone_t, "LOGIN")
         r = await c.post("/api/auth/otp/verify",
                          json={"phone": phone_t, "code": r.json()["dev_code"]})
         ticket = r.json().get("registration_ticket")
@@ -204,7 +216,15 @@ async def main() -> int:
         # ── Module 2.3 — Doctor's-slip OCR gate ─────────────────────
         section("M2F3 — Doctor's-Slip OCR Verification")
 
-        px = base64.b64encode(bytes.fromhex("ffd8ffe000104a46494600010100000100010000ffd9")).decode()
+        # A minimal JPEG with this run's timestamp in a comment segment (FFFE),
+        # so a second run against the same database is not rejected by the
+        # duplicate-slip check before it can test the human-review path.
+        _note = f"smoke {now.isoformat()}".encode()
+        px = base64.b64encode(
+            bytes.fromhex("ffd8ffe000104a46494600010100000100010000")
+            + bytes.fromhex("fffe") + (len(_note) + 2).to_bytes(2, "big") + _note
+            + bytes.fromhex("ffd9")
+        ).decode()
         req = (await c.post("/api/requests", json={
             "patient_name": "Slip Test", "hospital": "Dhaka Medical College",
             "blood_type": "O+", "component": "PLATELETS", "severity": "CRITICAL",

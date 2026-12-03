@@ -9,22 +9,32 @@ details ride along on the OTP challenge (`pending_request`), and the moment the
 code verifies, the request is created and dispatched in the same call — the
 family never re-enters anything.
 
+`POST /auth/emergency` takes that one step further and drops the code as well.
+Waiting on an SMS is the wrong thing to be doing in an A&E corridor, and the
+doctor's-slip gate — not the OTP — is what actually stands between a request and
+the donor network. So the request is filed on the spot; only the *session* still
+costs a code, and only for a number that already has an account.
+
 Codes are random server-side, stored only as a salted hash, single-use,
 expiring, and attempt-limited.
 """
+import secrets
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from .. import config, integrations
 from ..dispatch import run_dispatch
 from ..eligibility import recalculate, summary, weight_is_plausible
 from ..leaderboard import resolve_university
+from ..ratelimit import Rule, client_ip, enforce, forget
 from ..models import (
     Account, BloodRequest, GeoPoint, HealthProfile, OtpChallenge,
     ROLE_DONOR, ROLE_PATIENT, BANNED, utcnow,
 )
-from ..schemas import AccountRegister, OtpRequest, OtpVerify, ProfileUpdate
+from ..schemas import (
+    AccountRegister, EmergencyRequestIn, OtpRequest, OtpVerify, ProfileUpdate,
+)
 from ..security import (
     generate_otp, hash_otp, otp_matches, issue_user_token, get_current_account,
     issue_registration_ticket, phone_from_registration_ticket,
@@ -62,8 +72,29 @@ async def _invalidate_outstanding(phone: str) -> None:
 
 
 # ── OTP ──────────────────────────────────────────────────────────────
+def _otp_issue_rules(phone: str, ip: str) -> list[Rule]:
+    """Limits on *issuing* codes. The per-code attempt cap alone is not
+    enough: each new code brings fresh attempts, so unlimited resends would
+    mean unlimited guesses."""
+    rules = [
+        Rule(f"otp:cooldown:{phone}", 1, config.OTP_RESEND_COOLDOWN_SECONDS,
+             "code requests for this number"),
+        Rule(f"otp:phone:h:{phone}", config.OTP_MAX_PER_PHONE_HOUR, 3600,
+             "codes sent to this number"),
+        Rule(f"otp:phone:d:{phone}", config.OTP_MAX_PER_PHONE_DAY, 86400,
+             "codes sent to this number today"),
+    ]
+    # The per-client cap guards SMS spend and guessing across many numbers.
+    # When codes are handed back in the response there is no SMS and nothing to
+    # guess, so it would only throttle local test runs from one machine.
+    if not config.expose_otp():
+        rules.append(Rule(f"otp:ip:{ip}", config.OTP_MAX_PER_IP_HOUR, 3600,
+                          "code requests from your network"))
+    return rules
+
+
 @router.post("/otp/request", summary="Send a one-time code by SMS")
-async def request_otp(body: OtpRequest):
+async def request_otp(body: OtpRequest, request: Request):
     phone = body.phone.strip()
     account = await Account.find_one(Account.phone == phone)
     if account is not None and account.status == BANNED:
@@ -72,6 +103,21 @@ async def request_otp(body: OtpRequest):
             status_code=403,
             detail={"message": "This account has been banned.", "reason": account.status_reason},
         )
+
+    # No SMS provider and dev codes off: a code would go nowhere, so say so
+    # plainly instead of reporting success for an SMS that was never sent.
+    if not config.otp_delivery_possible():
+        raise HTTPException(
+            status_code=503,
+            detail="Verification codes cannot be delivered: no SMS provider is "
+                   "configured on this server (TWILIO_*, SMS_GATEWAY_ANDROID_* or SMS_API_*). "
+                   "For local development set "
+                   "EXPOSE_OTP_IN_RESPONSE=true in backend/.env.",
+        )
+
+    # Before invalidating anything: a refused resend must leave the code the
+    # user already holds working.
+    await enforce(_otp_issue_rules(phone, client_ip(request)))
 
     await _invalidate_outstanding(phone)
     code = generate_otp()
@@ -86,21 +132,56 @@ async def request_otp(body: OtpRequest):
 
     delivery = await integrations.send_sms(
         phone, f"Your Spondon verification code is {code}. It expires in "
-               f"{config.OTP_TTL_SECONDS // 60} minutes."
+               f"{config.OTP_TTL_SECONDS // 60} minutes.",
+        ttl_seconds=config.OTP_TTL_SECONDS,
     )
+    if delivery.get("blocked"):
+        # Development allowlist: this server is not texting this number, so
+        # the code would never arrive. Say so instead of leaving them waiting.
+        challenge.consumed = True
+        await challenge.save()
+        raise HTTPException(
+            status_code=403,
+            detail="This server only sends SMS to approved test numbers "
+                   "(SMS_ALLOWED_NUMBERS). Use one of those to sign in.",
+        )
+    if not delivery.get("simulated") and not delivery.get("delivered"):
+        # A real provider refused or errored. Reporting "code sent" would leave
+        # the user waiting for an SMS that is never coming.
+        challenge.consumed = True
+        await challenge.save()
+        raise HTTPException(
+            status_code=502,
+            detail="We couldn't send the SMS just now. Please try again in a "
+                   "minute; if it keeps failing, the SMS service may be down.",
+        )
+
+    # A queueing provider's 202 means "accepted", not "sent". Keep a handle so
+    # the client can find out what actually happened.
+    trackable = integrations.sms_trackable(delivery.get("provider")) and bool(delivery.get("id"))
+    if trackable:
+        challenge.delivery_ref = secrets.token_urlsafe(16)
+        challenge.sms_provider = delivery.get("provider")
+        challenge.sms_message_id = delivery.get("id")
+        challenge.sms_state = "queued"
+        await challenge.save()
 
     out = {
         "phone": phone,
         "registered": account is not None,
         "expires_in_seconds": config.OTP_TTL_SECONDS,
+        "resend_after_seconds": config.OTP_RESEND_COOLDOWN_SECONDS,
         "captured_request": bool(challenge.pending_request),
-        "delivery": delivery,
+        # Provider internals (message ids, status codes) stay server-side.
+        "delivery": {"provider": delivery.get("provider"),
+                     "simulated": bool(delivery.get("simulated"))},
+        "delivery_ref": challenge.delivery_ref,
     }
-    # Without a gateway the demo would be unusable, so the code comes back in
-    # the response — and the flag says plainly that it did.
+    # Explicit dev opt-in only (EXPOSE_OTP_IN_RESPONSE=true, no SMS provider);
+    # the flag says plainly that it happened.
     if config.expose_otp():
         out["dev_code"] = code
-        out["dev_note"] = "No SMS gateway configured — code returned for local testing only."
+        out["dev_note"] = "Development mode: code returned in the response instead of by SMS."
     return out
 
 
@@ -182,6 +263,50 @@ async def _fire_pending(pending: dict | None, account: Account) -> dict | None:
     }
 
 
+# Polled every few seconds by the code screen; the provider is asked at most
+# this often per message.
+_SMS_STATUS_MIN_INTERVAL = timedelta(seconds=2)
+
+
+@router.get("/otp/delivery/{ref}", summary="Did the verification SMS actually go out?")
+async def otp_delivery(ref: str):
+    """What happened to the SMS behind a code request.
+
+    `ref` is the random `delivery_ref` from `/otp/request`, so this reveals
+    nothing to anyone who did not make that request. On `failed` the resend
+    cooldown is lifted: the user should not wait 30 seconds to retry a send
+    that never happened.
+    """
+    challenge = await OtpChallenge.find_one(OtpChallenge.delivery_ref == ref)
+    if challenge is None:
+        raise HTTPException(status_code=404, detail="Unknown delivery reference.")
+
+    state = challenge.sms_state
+    checked = challenge.sms_checked_at
+    if checked is not None and checked.tzinfo is None:
+        checked = checked.replace(tzinfo=utcnow().tzinfo)
+    fresh = checked is not None and utcnow() - checked < _SMS_STATUS_MIN_INTERVAL
+
+    if state not in integrations.TERMINAL_SMS_STATES and not fresh:
+        result = await integrations.sms_delivery_state(
+            challenge.sms_provider, challenge.sms_message_id)
+        challenge.sms_checked_at = utcnow()
+        if result["state"]:
+            state = result["state"]
+            challenge.sms_state = state
+        if state == "failed" and not challenge.consumed:
+            # The code never reached anyone; retire it and free the resend.
+            challenge.consumed = True
+            await forget(f"otp:cooldown:{challenge.phone}")
+        await challenge.save()
+
+    return {
+        "state": state,
+        "final": state in integrations.TERMINAL_SMS_STATES,
+        "resend_now": state == "failed",
+    }
+
+
 @router.post("/otp/verify", summary="Verify a code → session token")
 async def verify_otp(body: OtpVerify):
     """Log an existing user in. Unknown numbers are told to register."""
@@ -217,6 +342,114 @@ async def verify_otp(body: OtpVerify):
         "eligibility": summary(account) if account.is_donor else None,
         "auto_request": await _fire_pending(challenge.pending_request, account),
     }
+
+
+# ── Emergency: no verification code ──────────────────────────────────
+# A double tap on "File the request" must not open two city-wide ripples for
+# the same patient, and an unauthenticated endpoint cannot lean on a session to
+# tell the difference. Same number, same hospital, same blood type, inside this
+# window — treat it as the same emergency.
+EMERGENCY_DEDUPE_WINDOW = timedelta(minutes=10)
+
+
+async def _recent_duplicate(account: Account, pending: dict) -> BloodRequest | None:
+    """An identical request this requester filed moments ago, if there is one."""
+    return await BloodRequest.find(
+        BloodRequest.requester_id == str(account.id),
+        BloodRequest.hospital == pending["hospital"],
+        BloodRequest.blood_type == pending["blood_type"],
+        BloodRequest.status == "OPEN",
+        BloodRequest.created_at > utcnow() - EMERGENCY_DEDUPE_WINDOW,
+    ).sort(-BloodRequest.created_at).first_or_none()
+
+
+@router.post("/emergency", status_code=201,
+             summary="File an emergency request without a verification code")
+async def emergency_request(body: EmergencyRequestIn, request: Request):
+    """The emergency path: blood details, hospital, a phone number — no OTP.
+
+    Waiting on an SMS is the wrong thing to be doing in an A&E corridor, so
+    nothing here is gated on a code. Two properties keep that from becoming a
+    free-for-all:
+
+      * The doctor's-slip gate still stands. `dispatch.dispatch_block_reason`
+        refuses to broadcast a request whose slip is unconfirmed, so skipping
+        the code buys a filed, queued request — never an unverified ping to
+        every matching donor in the city.
+      * A number that already has an account is never handed a session here.
+        Signing in stays OTP-only; otherwise typing a stranger's number would
+        *be* the login. Their emergency is still filed against their own
+        account — only the session waits for a code.
+    """
+    phone = body.phone.strip()
+    account = await Account.find_one(Account.phone == phone)
+    if account is not None and account.status == BANNED:
+        raise HTTPException(
+            status_code=403,
+            detail={"message": "This account has been banned.", "reason": account.status_reason},
+        )
+
+    # Unauthenticated and it creates accounts and requests, so it is capped per
+    # client. Generous enough for a family filing for two patients at once.
+    await enforce([Rule(f"emergency:ip:{client_ip(request)}",
+                        config.EMERGENCY_MAX_PER_IP_HOUR, 3600,
+                        "emergency requests from your network")])
+
+    pending = body.request.model_dump(mode="json")
+    first_time = account is None
+
+    if first_time:
+        # Enough of an account to own a request and be called back on, and
+        # nothing more. `phone_verified` stays False: no code was proven, and
+        # the record should not pretend otherwise. A later OTP login on this
+        # number lands on this same account and flips the flag honestly.
+        account = Account(
+            name=(body.name or "").strip() or "Emergency requester",
+            role=ROLE_PATIENT,
+            blood_type=pending["blood_type"].strip().upper(),
+            phone=phone,
+            phone_verified=False,
+            last_login_at=utcnow(),
+        )
+        recalculate(account)
+        await account.insert()
+        fired = await _fire_pending(pending, account)
+    else:
+        existing = await _recent_duplicate(account, pending)
+        if existing is not None:
+            fired = {
+                "request": serialize(existing),
+                "dispatch": None,
+                "note": "You already filed this request minutes ago — "
+                        "it is still open, so we did not open a second one.",
+            }
+        else:
+            fired = await _fire_pending(pending, account)
+
+    out = {
+        "verified": False,
+        "registered": not first_time,
+        "auto_request": fired,
+    }
+
+    if first_time:
+        out["access_token"] = issue_user_token(account)
+        out["token_type"] = "bearer"
+        out["account"] = _account_public(account)
+        out["note"] = (
+            "Request filed. Upload the doctor's slip to release the ping to donors."
+        )
+    else:
+        # Deliberately thin: this response goes to whoever typed the number, who
+        # has proven nothing. No name, no account, no token — a phone number
+        # must not be a way to read back who it belongs to.
+        if fired:
+            fired["request"].pop("requester_name", None)
+        out["note"] = (
+            "Request filed. This number already has a Spondon account — sign in "
+            "with a code to upload the doctor's slip and track your donor."
+        )
+    return out
 
 
 # ── Registration ─────────────────────────────────────────────────────

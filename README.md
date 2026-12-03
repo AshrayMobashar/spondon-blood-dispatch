@@ -82,7 +82,8 @@ Key `.env` settings (see `backend/.env.example` for the full list):
 | `MONGODB_URI` | `mongodb://localhost:27017` | Mongo connection |
 | `DB_NAME` | `spondon` | Database name |
 | `APP_TIMEZONE` | `Asia/Dhaka` | Sleep-Mode windows are wall-clock local times |
-| `JWT_SECRET` | dev fallback | Token signing key — **set a long random value in production** |
+| `JWT_SECRET` | — | Token signing key, 32+ random characters. The server **refuses to start** without one, unless `EXPOSE_OTP_IN_RESPONSE=true` (local dev), which allows a dev fallback |
+| `EXPOSE_OTP_IN_RESPONSE` | `false` | Local dev only: return login codes in the API response. Never on a deployment |
 | `CORS_ORIGINS` | `http://localhost:5173` | Browser origins allowed to call the API |
 | `WHOLE_BLOOD_COOLDOWN_DAYS` | `120` | Eligibility lock after whole blood |
 | `PLATELET_COOLDOWN_DAYS` | `14` | Eligibility lock after apheresis |
@@ -97,6 +98,21 @@ Key `.env` settings (see `backend/.env.example` for the full list):
 Verify the whole thing with `python smoke_test.py` against a running server — 55
 assertions, one per requirement and corner case, including a live WebSocket subscriber that
 checks the radar feed leaks no donor identity or coordinate.
+
+### Tests
+
+```bash
+cd backend
+pip install -r requirements-dev.txt
+pytest                # unit + in-process API tests; needs MongoDB on localhost
+```
+
+The suite uses a throwaway database per test and blanks every SMS credential,
+so it never touches your data or sends a real SMS. Old debugging scripts live in
+`backend/scripts/scratch/` and are not tests.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs pytest, the smoke test and the
+frontend lint + build on every pull request.
 
 ## Frontend setup
 
@@ -120,8 +136,10 @@ different backend, set `VITE_API_URL` (e.g. create `frontend/.env` with
 number proven by an SMS one-time code, so registration and login both go through OTP.
 Seeded demo numbers are `01711000001` … `01711000008`.
 
-> With no SMS gateway configured, the API returns the code in its response and the UI
-> shows it with a warning explaining why. Set `SMS_API_KEY` in `.env` and that stops.
+> For local development without an SMS gateway, set `EXPOSE_OTP_IN_RESPONSE=true` in
+> `backend/.env` (`.env.example` already does): the API returns the code in its response
+> and the UI shows it with a warning. Never set it on a deployment; anyone could sign in
+> as any number. With the flag off and no gateway, code requests fail with a clear 503.
 
 **Admin console** — a dedicated, secure panel backed by the live database with JWT auth.
 

@@ -3,6 +3,7 @@ import { X, LogOut } from 'lucide-react'
 import { routeGroups } from '../routes.js'
 import { accents } from './accents.js'
 import { getUser, getAdmin, getUserToken, getToken } from '../lib/api.js'
+import { useT } from '../lib/i18n.js'
 
 function getRole() {
   const admin = getAdmin()
@@ -32,8 +33,11 @@ function getRole() {
   return 'guest'
 }
 
-export default function SiteMenu({ open, onClose }) {
+/** `extra`: the page's top-bar actions, shown here on phones only, where the
+ *  top bar hides them for lack of room. */
+export default function SiteMenu({ open, onClose, extra }) {
   const role = getRole()
+  const t = useT()
 
   const filteredGroups = routeGroups.map(group => {
     const items = group.items.filter(item => {
@@ -70,16 +74,22 @@ export default function SiteMenu({ open, onClose }) {
         }`}
       >
         <div className="flex items-center justify-between border-b border-line px-5 py-4">
-          <span className="text-sm font-bold text-white">Navigate</span>
+          <span className="text-sm font-bold text-white">{t('common.navigate')}</span>
           <button
             type="button"
             onClick={onClose}
             className="grid size-8 place-items-center rounded-lg border border-line text-text-muted hover:text-white"
-            aria-label="Close menu"
+            aria-label={t('common.closeMenu')}
           >
             <X className="size-4" />
           </button>
         </div>
+
+        {extra && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-line p-5 sm:hidden">
+            {extra}
+          </div>
+        )}
 
         <nav className="flex-1 space-y-6 p-5">
           {filteredGroups.map((group) => {
@@ -87,10 +97,10 @@ export default function SiteMenu({ open, onClose }) {
             return (
               <div key={group.label}>
                 <p className={`mb-2 text-[10px] font-semibold uppercase tracking-wide ${group.color ? a.text : 'text-text-faint'}`}>
-                  {group.label}
+                  {group.key ? t(group.key) : group.label}
                 </p>
                 <ul className="space-y-1">
-                  {group.items.map(({ to, label, icon: Icon }) => (
+                  {group.items.map(({ to, key, label, icon: Icon }) => (
                     <li key={to}>
                       <NavLink
                         to={to}
@@ -105,7 +115,7 @@ export default function SiteMenu({ open, onClose }) {
                         }
                       >
                         <Icon className="size-4 shrink-0" />
-                        {label}
+                        {key ? t(key) : label}
                       </NavLink>
                     </li>
                   ))}
@@ -129,7 +139,7 @@ export default function SiteMenu({ open, onClose }) {
             className="flex w-full items-center gap-3 rounded-lg border border-primary/20 bg-primary/10 px-3 py-2.5 text-[13px] font-semibold text-primary transition-colors hover:bg-primary/20"
           >
             <LogOut className="size-4 shrink-0" />
-            Log out
+            {t('common.logout')}
           </button>
         </div>
       </aside>

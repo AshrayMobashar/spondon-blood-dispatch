@@ -24,7 +24,7 @@ from .bounty import bounty_watcher
 from .dispatch import escalation_watcher
 from .models import Account, BloodRequest
 from .security import AUD_USER
-from .realtime import call_room, feed, trip_room
+from .realtime import call_room, donor_room, feed, trip_room
 
 log = logging.getLogger("spondon.main")
 from .routers import (
@@ -83,6 +83,21 @@ async def lifespan(app: FastAPI):
     # requests once the socket goes quiet, so without this sweep nothing would
     # ever arrive to correct a screen that is still showing a live-looking ETA.
     tracker = asyncio.create_task(trip_watcher())
+    if config.SMS_ALLOWED_NUMBERS:
+        log.warning("SMS_ALLOWED_NUMBERS is set: SMS goes only to %d approved number(s); "
+                    "all other sends are skipped.", len(config.SMS_ALLOWED_NUMBERS))
+    if config.expose_otp():
+        log.warning(
+            "EXPOSE_OTP_IN_RESPONSE is on: login codes are returned in API "
+            "responses, so anyone can sign in as any number. Development only; "
+            "never on a public deployment."
+        )
+    elif not config.otp_delivery_possible():
+        log.error(
+            "No SMS provider configured and EXPOSE_OTP_IN_RESPONSE is off: "
+            "users cannot receive login codes. Configure TWILIO_* or "
+            "SMS_GATEWAY_ANDROID_* or SMS_API_URL + SMS_API_KEY."
+        )
     # A platelet donor was promised a ride home the moment their arrival was
     # confirmed. That 15-minute window has to be closed by the server on its
     # own clock, or a restart mid-window would quietly drop the promise.
@@ -341,6 +356,65 @@ async def trip_socket(websocket: WebSocket, request_id: str, token: str | None =
         pass
     except Exception:
         log.debug("Trip socket closed unexpectedly", exc_info=True)
+    finally:
+        await feed.leave(websocket, room)
+
+
+# How long a donor socket may stay open without authenticating.
+DONOR_SOCKET_AUTH_SECONDS = 10
+
+
+@app.websocket("/ws/donor")
+async def donor_socket(websocket: WebSocket):
+    """A signed-in donor's private inbox signal.
+
+    Replaces the donor screens' 10-20 s polling: the server says "your inbox
+    changed" (pinged for a new request, or a request you were pinged for was
+    taken) and the page re-fetches over REST at once. The room is derived from
+    the token, never from a parameter, so a donor can only ever hear their own.
+
+    Authentication is the first frame, `{"type": "auth", "token": "<jwt>"}`,
+    not a query parameter: URLs end up in server and proxy access logs, and a
+    bearer token there is a session anyone with log access can replay.
+
+    Events: `connected`, `inbox_changed` {reason: pinged | taken, request_id}.
+    Close codes: 4401 not signed in as a donor, 4503 database unavailable.
+    """
+    # Accept first in every case: a close before accept goes out as a bare
+    # HTTP 403 on the handshake, and the browser never sees the 4xxx code it
+    # uses to decide whether reconnecting is worth it.
+    await websocket.accept()
+    if not db_module.ready:
+        await websocket.close(code=4503, reason="Database unavailable.")
+        return
+
+    account = None
+    try:
+        hello = await asyncio.wait_for(websocket.receive_json(), DONOR_SOCKET_AUTH_SECONDS)
+        if isinstance(hello, dict) and hello.get("type") == "auth" and hello.get("token"):
+            payload = jwt.decode(
+                hello["token"], config.JWT_SECRET,
+                algorithms=[config.JWT_ALGORITHM], audience=AUD_USER,
+            )
+            account = await Account.get(payload.get("sub") or "")
+    except WebSocketDisconnect:
+        return
+    except Exception:
+        account = None   # timeout, malformed frame, bad or expired token
+    if account is None or not account.is_donor:
+        await websocket.close(code=4401, reason="Sign in as a donor to receive live requests.")
+        return
+
+    room = donor_room(str(account.id))
+    await feed.join_room(websocket, room, accept=False)
+    try:
+        await websocket.send_json({"event": "connected"})
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        log.debug("Donor socket closed unexpectedly", exc_info=True)
     finally:
         await feed.leave(websocket, room)
 

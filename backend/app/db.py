@@ -12,6 +12,7 @@ from .models import (
     OtpChallenge, MedicalCertificate, Escalation, University, CallSession, ProxyNumber,
     CbcReport, RideBounty
 )
+from .ratelimit import RateHit
 
 load_dotenv()
 
@@ -64,7 +65,7 @@ async def init_db() -> None:
         document_models=[
             Account, BloodRequest, PingLog, Appeal, Admin,
             OtpChallenge, MedicalCertificate, Escalation, University, CallSession, ProxyNumber,
-            CbcReport, RideBounty
+            CbcReport, RideBounty, RateHit
         ],
     )
     ready = True
