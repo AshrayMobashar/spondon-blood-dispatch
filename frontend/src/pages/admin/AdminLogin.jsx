@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { ShieldCheck, Lock, TriangleAlert, Loader2 } from 'lucide-react'
 import Shell from '../../components/Shell.jsx'
 import { Card, Button, Field, Input } from '../../components/ui.jsx'
-import { adminApi, setSession } from '../../lib/api.js'
+import { adminApi, setSession, clearUserSession } from '../../lib/api.js'
 
 export default function AdminLogin() {
   const [email, setEmail] = useState('')
@@ -18,6 +18,7 @@ export default function AdminLogin() {
     setBusy(true)
     try {
       const res = await adminApi.login(email.trim().toLowerCase(), password)
+      clearUserSession()
       setSession(res.access_token, res.admin)
       navigate('/admin')
     } catch (err) {
