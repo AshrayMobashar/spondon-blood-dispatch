@@ -24,7 +24,7 @@ import {
 } from 'lucide-react'
 import Shell from '../../components/Shell.jsx'
 import TrackerMap from '../../components/TrackerMap.jsx'
-import MaskedCallPanel from '../../components/MaskedCallPanel.jsx'
+import PeerPhoneCard from '../../components/PeerPhoneCard.jsx'
 import { DonorChips } from '../../components/RoleChips.jsx'
 import RequestPicker from '../../components/RequestPicker.jsx'
 import { Badge, Button, Card, SectionHeader, Toggle } from '../../components/ui.jsx'
@@ -298,11 +298,7 @@ export default function EnRoute() {
         </div>
 
         <div className="space-y-5">
-          <MaskedCallPanel
-            requestId={requestId}
-            role="donor"
-            peerName={context?.requester_name}
-          />
+          <PeerPhoneCard role="donor" context={context} />
 
           <Card className="p-5">
             <p className="flex items-center gap-2 text-[10px] uppercase tracking-wide text-text-faint">
