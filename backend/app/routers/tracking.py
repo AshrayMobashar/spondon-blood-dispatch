@@ -302,6 +302,25 @@ async def trip_batch(
     }
 
 
+async def _account_phone(account_id: Optional[str]) -> Optional[str]:
+    if not account_id:
+        return None
+    try:
+        acc = await Account.get(to_oid(account_id))
+    except Exception:  # bad or deleted id: just show no number
+        return None
+    return acc.phone if acc else None
+
+
+async def _contact_numbers(req: BloodRequest) -> tuple[Optional[str], Optional[str]]:
+    """(donor's number, family's number), or (None, None) before anyone accepts."""
+    if req.status == "OPEN" or not req.secured_donor_id:
+        return None, None
+    donor_phone = req.secured_donor_phone or await _account_phone(req.secured_donor_id)
+    requester_phone = await _account_phone(req.requester_id)
+    return donor_phone, requester_phone
+
+
 # ── The family's view ────────────────────────────────────────────────
 @router.get("/requests/{request_id}/trip", summary="Live tracker state")
 async def get_trip(request_id: str, account: Account = Depends(get_current_account)):
@@ -314,6 +333,7 @@ async def get_trip(request_id: str, account: Account = Depends(get_current_accou
     """
     req, role = await _participants(request_id, account)
     trip = trip_rules.public_trip(req.trip)
+    donor_phone, requester_phone = await _contact_numbers(req)
     return {
         "request_id": request_id,
         "viewer": role,
@@ -325,6 +345,11 @@ async def get_trip(request_id: str, account: Account = Depends(get_current_accou
         ),
         "donor_name": req.secured_donor_name,
         "requester_name": req.requester_name,
+        # Shown in place of the in-app call: once a donor has accepted, each
+        # side sees the other's login number and calls from their own phone.
+        # `_participants` above already limits this to those two people.
+        "donor_phone": donor_phone,
+        "requester_phone": requester_phone,
         "patient_name": req.patient_name,
         "blood_type": req.blood_type,
         "secured_at": req.secured_at.isoformat() if req.secured_at else None,
