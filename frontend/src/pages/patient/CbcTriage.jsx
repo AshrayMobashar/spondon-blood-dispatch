@@ -132,7 +132,7 @@ function ThumbStrip({ uploads, previews }) {
 
 // ── Main page ───────────────────────────────────────────────────────
 export default function CbcTriage() {
-  useSession({ require: true })
+  useSession({ role: 'patient' })
 
   const [cbcLive, setCbcLive] = useState(null)
   const [minReports, setMinReports] = useState(2)
