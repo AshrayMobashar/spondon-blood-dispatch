@@ -50,7 +50,7 @@ const fieldMeta = [
 ]
 
 export default function DoctorSlipOcr() {
-  useSession({ require: true })
+  useSession({ role: 'patient' })
 
   const [patientName, setPatientName] = useState('')
   const [hospital, setHospital] = useState('')
