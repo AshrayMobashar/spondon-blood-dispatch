@@ -23,7 +23,7 @@ import {
 } from 'lucide-react'
 import Shell from '../../components/Shell.jsx'
 import TrackerMap from '../../components/TrackerMap.jsx'
-import MaskedCallPanel from '../../components/MaskedCallPanel.jsx'
+import PeerPhoneCard from '../../components/PeerPhoneCard.jsx'
 import RequestPicker from '../../components/RequestPicker.jsx'
 import { Badge, Card, SectionHeader } from '../../components/ui.jsx'
 import { ageLabel, useTripFeed } from '../../lib/trip.js'
@@ -113,11 +113,7 @@ export default function LiveTracker() {
         </div>
 
         <div className="space-y-5">
-          <MaskedCallPanel
-            requestId={requestId}
-            role="family"
-            peerName={context?.donor_name}
-          />
+          <PeerPhoneCard role="family" context={context} />
           <ActivityLog log={log} />
         </div>
       </div>
