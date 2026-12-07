@@ -29,7 +29,7 @@ from ..schemas import (
     RequestCreate, AcceptBody, DeclineBody, ArrivalBody, AppealCreate, AppealResolve,
     SlipUpload,
 )
-from ..realtime import feed
+from ..realtime import feed, notify_inbox
 from ..security import get_optional_account, get_current_account
 from ..services import to_oid, serialize, utcnow
 from ..tracking import public_trip
@@ -334,6 +334,13 @@ async def accept_request(request_id: str, body: AcceptBody):
         },
         request_id=request_id,
     )
+
+    # Every donor pinged for this request should see it leave their inbox now,
+    # not on their next refresh, so nobody races to accept a request that is gone.
+    pinged = await PingLog.find(
+        PingLog.request_id == request_id, PingLog.pinged == True  # noqa: E712
+    ).to_list()
+    await notify_inbox([p.donor_id for p in pinged], "taken", request_id)
 
     # Winning the lock is what unlocks the two live channels the family gets:
     # the en-route tracker and the masked call button. Both are provisioned here

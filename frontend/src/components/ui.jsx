@@ -11,6 +11,40 @@ export function Card({ className = '', children, accent }) {
   )
 }
 
+/* ── Card sections ───────────────────────────────────────────────── */
+/* Split out so a skeleton can mirror a real card's shape exactly — same
+   paddings, same gaps — and the swap costs no layout shift. */
+export function CardHeader({ className = '', children }) {
+  return <div className={`flex flex-col gap-2 p-6 pb-4 ${className}`}>{children}</div>
+}
+
+export function CardContent({ className = '', children }) {
+  return <div className={`p-6 pt-0 ${className}`}>{children}</div>
+}
+
+export function CardFooter({ className = '', children }) {
+  return <div className={`flex items-center gap-3 p-6 pt-0 ${className}`}>{children}</div>
+}
+
+/* ── Skeleton placeholder ────────────────────────────────────────── */
+/** One grey block standing in for content that has not arrived.
+ *
+ *  A spinner says "something is happening"; a skeleton says "a card of roughly
+ *  this shape is about to appear here", which is why the loading screens below
+ *  are built from these rather than from a spinner. Hidden from assistive tech
+ *  — the live region alongside it carries the status in words.
+ */
+export function Skeleton({ className = '' }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={`relative isolate overflow-hidden rounded-md bg-white/[0.07] ${className}`}
+    >
+      <span className="absolute inset-0 animate-shimmer bg-gradient-to-r from-transparent via-white/[0.09] to-transparent" />
+    </div>
+  )
+}
+
 /* ── Badge / status pill ─────────────────────────────────────────── */
 export function Badge({ color = 'primary', dot = true, children, className = '' }) {
   const a = accents[color]

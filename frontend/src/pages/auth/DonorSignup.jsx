@@ -7,6 +7,8 @@ import Shell from '../../components/Shell.jsx'
 import { Card, Button, Field, Input, Select, OtpInput, Badge } from '../../components/ui.jsx'
 import { authApi, configApi, donorApi, leaderboardApi, setUserSession } from '../../lib/api.js'
 import { captureLocation } from '../../lib/geo.js'
+import SmsDeliveryStatus from '../../components/SmsDeliveryStatus.jsx'
+import { useSmsDelivery } from '../../lib/useSmsDelivery.js'
 
 const bloodTypes = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']
 
@@ -31,6 +33,8 @@ export default function DonorSignup() {
   const [rules, setRules] = useState(FALLBACK_RULES)
   const [universities, setUniversities] = useState([])
   const [devCode, setDevCode] = useState(null)
+  const [deliveryRef, setDeliveryRef] = useState(null)
+  const sms = useSmsDelivery(deliveryRef)
   const [entered, setEntered] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -75,6 +79,7 @@ export default function DonorSignup() {
     try {
       const res = await authApi.requestOtp(phone, 'REGISTER')
       setDevCode(res.dev_code ?? null)
+      setDeliveryRef(res.delivery_ref ?? null)
       setEntered('')
       setStep(2)
     } catch (err) {
@@ -234,6 +239,8 @@ export default function DonorSignup() {
                 onComplete={acceptCode}
               />
             </div>
+
+            <SmsDeliveryStatus {...sms} onResend={sendOtp} busy={busy} />
 
             {error && (
               <p className="mt-3 flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-[11px] text-primary">

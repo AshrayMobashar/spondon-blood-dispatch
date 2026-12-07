@@ -1,9 +1,8 @@
 /** CommuteMap — the donor's live view of their saved route and the emergencies
  *  sitting on it, drawn on a real street map.
  *
- *  Free-tier only, no API key: OpenStreetMap data rendered through CARTO's dark
- *  basemap tiles so the map sits inside the app's palette instead of glowing
- *  white. Leaflet is driven imperatively from a couple of effects — React owns
+ *  Free-tier only, no API key: OpenStreetMap tiles darkened to sit inside the
+ *  app's palette instead of glowing white (see lib/mapTiles.js). Leaflet is driven imperatively from a couple of effects — React owns
  *  the data, Leaflet owns the canvas — which is far more robust across tab
  *  switches than a wrapper library.
  *
@@ -17,6 +16,7 @@
 import { useEffect, useRef } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
+import { addBaseTiles } from '../lib/mapTiles.js'
 
 const DHAKA = [23.78, 90.39]
 
@@ -120,15 +120,7 @@ export default function CommuteMap({
       zoomControl: true,
       attributionControl: true,
     })
-    L.tileLayer(
-      'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-      {
-        subdomains: 'abcd',
-        maxZoom: 19,
-        attribution:
-          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
-      },
-    ).addTo(map)
+    addBaseTiles(map)
 
     layersRef.current = {
       route: L.layerGroup().addTo(map),

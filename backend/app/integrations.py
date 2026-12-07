@@ -31,18 +31,24 @@ _TIMEOUT = httpx.Timeout(10.0)
 
 
 # ── SMS gateway (OTP + rare-blood emergency alerts) ──────────────────
+def android_gateway_configured() -> bool:
+    return bool(config.SMS_GATEWAY_ANDROID_USER and config.SMS_GATEWAY_ANDROID_PASSWORD)
+
+
 def twilio_configured() -> bool:
     return bool(config.TWILIO_ACCOUNT_SID and config.TWILIO_AUTH_TOKEN and config.TWILIO_FROM)
 
 
 def sms_configured() -> bool:
     """True when *some* SMS transport is wired up — Twilio or a local gateway."""
-    return twilio_configured() or bool(config.SMS_API_KEY and config.SMS_API_URL)
+    return config.sms_transport_configured()
 
 
 def sms_provider() -> Optional[str]:
     if twilio_configured():
         return "twilio"
+    if android_gateway_configured():
+        return "android-gateway"
     if config.SMS_API_KEY and config.SMS_API_URL:
         return "sms-gateway"
     return None
@@ -58,6 +64,14 @@ def _e164(phone: str) -> str:
     return f"{config.SMS_COUNTRY_CODE}{p}"
 
 
+def _json_or_empty(res: httpx.Response) -> dict:
+    try:
+        data = res.json()
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 async def _send_twilio(phone: str, message: str) -> dict:
     """Twilio's REST API is a form POST with basic auth — no SDK needed."""
     url = (
@@ -71,47 +85,178 @@ async def _send_twilio(phone: str, message: str) -> dict:
                 url, data=data,
                 auth=(config.TWILIO_ACCOUNT_SID, config.TWILIO_AUTH_TOKEN),
             )
+        body = _json_or_empty(res)
+        ok = res.status_code < 400
+        if not ok:
+            # e.g. 21608 "unverified number" on a trial account, 21211 bad To.
+            log.warning("Twilio refused SMS to %s: %s %s", _e164(phone),
+                        body.get("code"), body.get("message"))
         return {
-            "delivered": res.status_code < 400,
+            "delivered": ok,
             "simulated": False,
             "provider": "twilio",
             "status_code": res.status_code,
-            "sid": (res.json() or {}).get("sid") if res.status_code < 400 else None,
+            "sid": body.get("sid") if ok else None,
+            "error": None if ok else body.get("message") or f"HTTP {res.status_code}",
         }
     except Exception as exc:
         log.warning("Twilio delivery failed: %s", exc)
         return {"delivered": False, "simulated": False, "provider": "twilio", "error": str(exc)}
 
 
-async def send_sms(phone: str, message: str) -> dict:
-    """Deliver an SMS through whichever transport is configured."""
+async def _send_android_gateway(phone: str, message: str, ttl_seconds: int) -> dict:
+    """SMS Gateway for Android: the cloud relay queues the message and the phone
+    picks it up and sends it from its SIM.
+
+    202 means *queued*, not delivered; the phone sends it within seconds when it
+    is online. Three settings keep that honest for login codes:
+      ttl                 the phone drops the message once the code has expired,
+                          rather than texting a dead code hours later;
+      priority 100        skips the app's anti-spam delays between messages;
+      deviceActiveWithin  refuse outright if the phone has not checked in for
+                          an hour, so the user gets an error, not a silent wait.
+    """
+    payload = {
+        "textMessage": {"text": message},
+        "phoneNumbers": [_e164(phone)],
+        "ttl": max(60, int(ttl_seconds)),
+        "priority": 100,
+    }
+    if config.SMS_GATEWAY_ANDROID_DEVICE_ID:
+        payload["deviceId"] = config.SMS_GATEWAY_ANDROID_DEVICE_ID
+    if config.SMS_GATEWAY_ANDROID_SIM:
+        payload["simNumber"] = config.SMS_GATEWAY_ANDROID_SIM
+    try:
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            res = await client.post(
+                config.SMS_GATEWAY_ANDROID_URL,
+                params={"deviceActiveWithin": 1},
+                json=payload,
+                auth=(config.SMS_GATEWAY_ANDROID_USER, config.SMS_GATEWAY_ANDROID_PASSWORD),
+            )
+        body = _json_or_empty(res)
+        ok = res.status_code < 400
+        if not ok:
+            # 401 bad credentials, 400 bad number / no active device,
+            # 503 queue full or phone offline.
+            log.warning("Android SMS gateway refused SMS to %s: HTTP %s %s",
+                        _e164(phone), res.status_code, body.get("message") or body)
+        return {
+            "delivered": ok,
+            "simulated": False,
+            "provider": "android-gateway",
+            "status_code": res.status_code,
+            "id": body.get("id") if ok else None,
+            "error": None if ok else body.get("message") or f"HTTP {res.status_code}",
+        }
+    except httpx.HTTPError as exc:
+        log.warning("Android SMS gateway delivery failed: %s", exc)
+        return {"delivered": False, "simulated": False, "provider": "android-gateway",
+                "error": str(exc)}
+
+
+# sms-gate.app message states -> ours. "Processed" means the phone has taken
+# the message and handed it to the modem; "Sent" means it left the phone;
+# "Delivered" needs a delivery report, which some networks never send.
+_ANDROID_STATES = {
+    "pending": "queued", "processed": "sending", "sent": "sent",
+    "delivered": "delivered", "failed": "failed",
+}
+TERMINAL_SMS_STATES = {"delivered", "failed"}
+
+
+def sms_allowed(phone: Optional[str]) -> bool:
+    """False when SMS_ALLOWED_NUMBERS is set and `phone` is not on it."""
+    if not config.SMS_ALLOWED_NUMBERS:
+        return True
+    if not phone:
+        return False
+    return _e164(phone) in {_e164(n) for n in config.SMS_ALLOWED_NUMBERS}
+
+
+def sms_trackable(provider: Optional[str]) -> bool:
+    """Can we ask the provider what happened to a message after accepting it?"""
+    return provider == "android-gateway"
+
+
+async def sms_delivery_state(provider: Optional[str], message_id: Optional[str]) -> dict:
+    """Ask the provider for a queued message's outcome: {"state", "error"}.
+    `state` is None when it cannot be determined right now."""
+    if not sms_trackable(provider) or not message_id:
+        return {"state": None, "error": None}
+    url = f"{config.SMS_GATEWAY_ANDROID_URL.rstrip('/')}/{message_id}"
+    try:
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            res = await client.get(
+                url, auth=(config.SMS_GATEWAY_ANDROID_USER, config.SMS_GATEWAY_ANDROID_PASSWORD))
+    except httpx.HTTPError as exc:
+        log.warning("SMS status lookup failed: %s", exc)
+        return {"state": None, "error": None}
+    body = _json_or_empty(res)
+    if res.status_code >= 400:
+        log.warning("SMS status lookup refused: HTTP %s %s", res.status_code, body)
+        return {"state": None, "error": None}
+    # One recipient per OTP; its state is the one that matters.
+    recipients = body.get("recipients") or [{}]
+    raw = str(recipients[0].get("state") or body.get("state") or "").lower()
+    state = _ANDROID_STATES.get(raw)
+    error = recipients[0].get("error") if state == "failed" else None
+    if error:
+        log.warning("Phone failed to send SMS %s: %s", message_id, error)
+    return {"state": state, "error": error}
+
+
+async def send_sms(phone: str, message: str, *, ttl_seconds: int = 3600) -> dict:
+    """Deliver an SMS through whichever transport is configured.
+
+    `ttl_seconds` is how long the message is still worth sending; only queueing
+    transports (the Android gateway) can honour it."""
     provider = sms_provider()
+    if provider is not None and not sms_allowed(phone):
+        log.warning("[sms:blocked] %s is not in SMS_ALLOWED_NUMBERS; not sending.", _e164(phone))
+        return {
+            "delivered": False,
+            "simulated": True,
+            "blocked": True,
+            "provider": provider,
+            "note": "Number not in SMS_ALLOWED_NUMBERS; nothing was sent.",
+        }
     if provider is None:
         log.info("[sms:simulated] to=%s body=%s", phone, message)
         return {
             "delivered": False,
             "simulated": True,
             "provider": None,
-            "note": "No SMS transport configured — set TWILIO_* or SMS_API_URL + SMS_API_KEY.",
+            "note": "No SMS transport configured — set TWILIO_*, SMS_GATEWAY_ANDROID_*, or SMS_API_URL + SMS_API_KEY.",
         }
     if provider == "twilio":
         return await _send_twilio(phone, message)
+    if provider == "android-gateway":
+        return await _send_android_gateway(phone, message, ttl_seconds)
 
     payload = {
         "api_token": config.SMS_API_KEY,
         "sid": config.SMS_SENDER_ID,
-        "msisdn": phone,
+        # International form without "+": 8801711000001.
+        "msisdn": _e164(phone).lstrip("+"),
         "sms": message,
         "csms_id": secrets.token_hex(8),
     }
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
             res = await client.post(config.SMS_API_URL, json=payload)
+        body = _json_or_empty(res)
+        # SSL Wireless can answer HTTP 200 with {"status": "FAILED", ...}.
+        ok = res.status_code < 400 and str(body.get("status", "SUCCESS")).upper() != "FAILED"
+        if not ok:
+            log.warning("SMS gateway refused SMS: HTTP %s %s",
+                        res.status_code, body.get("error_message") or body)
         return {
-            "delivered": res.status_code < 400,
+            "delivered": ok,
             "simulated": False,
             "provider": "sms-gateway",
             "status_code": res.status_code,
+            "error": None if ok else body.get("error_message") or f"HTTP {res.status_code}",
         }
     except httpx.HTTPError as exc:
         log.warning("SMS delivery failed: %s", exc)

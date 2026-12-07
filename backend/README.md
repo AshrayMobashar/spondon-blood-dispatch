@@ -57,8 +57,10 @@ console shows the same as a status bar.
 
 Two consequences worth knowing when running locally with nothing configured:
 
-- **No SMS gateway** → the OTP comes back in the API response as `dev_code`, and the UI
-  displays it with a warning saying why. Set `SMS_API_KEY` and this stops immediately.
+- **No SMS gateway, `EXPOSE_OTP_IN_RESPONSE=true`** (local dev only) → the OTP comes back
+  in the API response as `dev_code`, and the UI displays it with a warning saying why.
+- **No SMS gateway, flag off** (the default) → code requests answer 503 with the reason.
+  Configuring an SMS provider always switches `dev_code` off.
 - **No OCR engine** → every uploaded slip is routed to the human review queue rather than
   being given an invented confidence score. That is the same path a genuinely illegible
   slip takes, so the corner case is exercised either way.

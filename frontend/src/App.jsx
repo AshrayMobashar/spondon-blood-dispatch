@@ -1,33 +1,44 @@
+import { Suspense } from 'react'
 import { Routes, Route, Link } from 'react-router-dom'
 import Ashray0 from './pages/Ashray0.jsx'
-import Ashray1 from './pages/Ashray1.jsx'
-import Ashray2 from './pages/Ashray2.jsx'
 import Login from './pages/auth/Login.jsx'
-import Register from './pages/auth/Register.jsx'
 import PatientSignup from './pages/auth/PatientSignup.jsx'
-import DonorSignup from './pages/auth/DonorSignup.jsx'
-import EligibilityEngine from './pages/donor/EligibilityEngine.jsx'
-import UpdateRecords from './pages/donor/UpdateRecords.jsx'
-import WeightValidation from './pages/donor/WeightValidation.jsx'
-import DoctorSlipOcr from './pages/patient/DoctorSlipOcr.jsx'
-import CbcTriage from './pages/patient/CbcTriage.jsx'
-import VarsityLeaderboard from './pages/leaderboard/VarsityLeaderboard.jsx'
-import LiveTracker from './pages/patient/LiveTracker.jsx'
-import EnRoute from './pages/donor/EnRoute.jsx'
-import DonorProfile from './pages/donor/DonorProfile.jsx'
-import GoldenDonor from './pages/donor/GoldenDonor.jsx'
-import IncomingRequests from './pages/donor/IncomingRequests.jsx'
-import RideBounties from './pages/donor/RideBounties.jsx'
-import Ashray3 from './pages/Ashray3.jsx'
-import GeoRipple from './pages/admin/GeoRipple.jsx'
-import PingLog from './pages/admin/PingLog.jsx'
-import RareBlood from './pages/admin/RareBlood.jsx'
-import Escalation from './pages/admin/Escalation.jsx'
-import AdminLogin from './pages/admin/AdminLogin.jsx'
-import AdminConsole from './pages/admin/AdminConsole.jsx'
+import { useT } from './lib/i18n.js'
+import RouteBoundary from './components/ErrorBoundary.jsx'
+import PageLoader from './components/PageLoader.jsx'
+import { lazyPage } from './lib/lazyPage.js'
+
+// Landing, login and the emergency request load with the app: they must open
+// instantly, possibly on a weak connection. Everything else (admin, maps,
+// leaderboard, donor tools) is fetched the first time it is visited.
+const Ashray1 = lazyPage(() => import('./pages/Ashray1.jsx'))
+const Ashray2 = lazyPage(() => import('./pages/Ashray2.jsx'))
+const Register = lazyPage(() => import('./pages/auth/Register.jsx'))
+const DonorSignup = lazyPage(() => import('./pages/auth/DonorSignup.jsx'))
+const EligibilityEngine = lazyPage(() => import('./pages/donor/EligibilityEngine.jsx'))
+const UpdateRecords = lazyPage(() => import('./pages/donor/UpdateRecords.jsx'))
+const WeightValidation = lazyPage(() => import('./pages/donor/WeightValidation.jsx'))
+const DoctorSlipOcr = lazyPage(() => import('./pages/patient/DoctorSlipOcr.jsx'))
+const CbcTriage = lazyPage(() => import('./pages/patient/CbcTriage.jsx'))
+const VarsityLeaderboard = lazyPage(() => import('./pages/leaderboard/VarsityLeaderboard.jsx'))
+const LiveTracker = lazyPage(() => import('./pages/patient/LiveTracker.jsx'))
+const EnRoute = lazyPage(() => import('./pages/donor/EnRoute.jsx'))
+const DonorProfile = lazyPage(() => import('./pages/donor/DonorProfile.jsx'))
+const GoldenDonor = lazyPage(() => import('./pages/donor/GoldenDonor.jsx'))
+const IncomingRequests = lazyPage(() => import('./pages/donor/IncomingRequests.jsx'))
+const RideBounties = lazyPage(() => import('./pages/donor/RideBounties.jsx'))
+const Ashray3 = lazyPage(() => import('./pages/Ashray3.jsx'))
+const GeoRipple = lazyPage(() => import('./pages/admin/GeoRipple.jsx'))
+const PingLog = lazyPage(() => import('./pages/admin/PingLog.jsx'))
+const RareBlood = lazyPage(() => import('./pages/admin/RareBlood.jsx'))
+const Escalation = lazyPage(() => import('./pages/admin/Escalation.jsx'))
+const AdminLogin = lazyPage(() => import('./pages/admin/AdminLogin.jsx'))
+const AdminConsole = lazyPage(() => import('./pages/admin/AdminConsole.jsx'))
 
 function App() {
   return (
+    <RouteBoundary>
+    <Suspense fallback={<PageLoader />}>
     <Routes>
       <Route path="/" element={<Ashray0 />} />
 
@@ -78,15 +89,18 @@ function App() {
 
       <Route path="*" element={<NotFound />} />
     </Routes>
+    </Suspense>
+    </RouteBoundary>
   )
 }
 
 function NotFound() {
+  const t = useT()
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-ink text-white">
-      <h1 className="text-2xl font-semibold">Page not found</h1>
+      <h1 className="text-2xl font-semibold">{t('notFound.title')}</h1>
       <Link to="/" className="text-primary underline">
-        Go home
+        {t('notFound.home')}
       </Link>
     </div>
   )

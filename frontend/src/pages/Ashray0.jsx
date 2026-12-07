@@ -233,9 +233,10 @@ export default function Ashray0() {
                   Emergency? Don't have an account?
                 </p>
                 <p className="mt-1 max-w-[851px] text-xs leading-relaxed text-text-faint">
-                  Enter your blood request details first — we'll capture them,
-                  verify your identity via OTP, then fire the emergency ping
-                  automatically. You never re-enter anything.
+                  You don't need one, and you won't be asked for a verification
+                  code. Give the blood details, the hospital and a number we can
+                  call back — the request is filed on the spot. The doctor's slip,
+                  not an OTP, is what releases it to donors.
                 </p>
               </div>
             </div>
