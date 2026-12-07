@@ -1,36 +1,51 @@
 import { NavLink } from 'react-router-dom'
-import { X, LogOut } from 'lucide-react'
+import { X, LogOut, Lock } from 'lucide-react'
 import { routeGroups } from '../routes.js'
 import { accents } from './accents.js'
 import { getUser, getAdmin, getUserToken, getToken } from '../lib/api.js'
 import { useT } from '../lib/i18n.js'
 
-function getRole() {
-  const admin = getAdmin()
-  if (admin?.role) return 'admin'
-  const adminToken = getToken()
-  if (adminToken) return 'admin'
+function readJwtRole(token) {
+  try {
+    const base64Url = token.split('.')[1]
+    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/')
+    const jsonPayload = decodeURIComponent(
+      window.atob(base64).split('').map(function(c) {
+        return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2)
+      }).join('')
+    )
+    return JSON.parse(jsonPayload).role ?? null
+  } catch (e) {
+    console.error('Failed to parse JWT', e)
+    return null
+  }
+}
 
+function getRole() {
+  // A signed-in patient or donor wins over a leftover admin token: logging in
+  // as a user does not clear an older admin session, and the top bar already
+  // shows the user, so the menu must agree with it.
   const user = getUser()
   if (user?.role) return user.role
-
-  const token = getUserToken()
-  if (token) {
-    try {
-      const base64Url = token.split('.')[1]
-      const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/')
-      const jsonPayload = decodeURIComponent(
-        window.atob(base64).split('').map(function(c) {
-          return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2)
-        }).join('')
-      )
-      const payload = JSON.parse(jsonPayload)
-      if (payload.role) return payload.role
-    } catch (e) {
-      console.error('Failed to parse JWT', e)
-    }
+  const userToken = getUserToken()
+  if (userToken) {
+    const role = readJwtRole(userToken)
+    if (role) return role
   }
+
+  if (getAdmin()?.role || getToken()) return 'admin'
   return 'guest'
+}
+
+const PATIENT_GROUP = 'Patient / Family'
+const DONOR_GROUP = 'Donor'
+const ADMIN_GROUP = 'Admin / System'
+
+/** Which group a role may not open. Shown in the menu, but greyed out. */
+function lockedGroupFor(role) {
+  if (role === 'patient') return DONOR_GROUP
+  if (role === 'donor') return PATIENT_GROUP
+  return null
 }
 
 /** `extra`: the page's top-bar actions, shown here on phones only, where the
@@ -39,7 +54,12 @@ export default function SiteMenu({ open, onClose, extra }) {
   const role = getRole()
   const t = useT()
 
+  const lockedGroup = lockedGroupFor(role)
+
   const filteredGroups = routeGroups.map(group => {
+    // Admin tools stay hidden from everyone who is not an admin.
+    if (group.label === ADMIN_GROUP && role !== 'admin') return null
+
     const items = group.items.filter(item => {
       // Hide auth items when logged in
       if (role !== 'guest' && ['/login', '/register', '/register/patient', '/register/donor'].includes(item.to)) {
@@ -48,15 +68,15 @@ export default function SiteMenu({ open, onClose, extra }) {
       return true
     })
 
-    if (role === 'donor' && group.label === 'Patient / Family') return null
-    if (role === 'patient' && group.label === 'Donor') return null
-    if (role !== 'admin' && group.label === 'Admin / System') return null
-    if (role === 'admin' && (group.label === 'Donor' || group.label === 'Patient / Family')) return null
-
     if (items.length === 0) return null
 
-    return { ...group, items }
+    return { ...group, items, locked: group.label === lockedGroup }
   }).filter(Boolean)
+
+  const lockedHint =
+    role === 'patient'
+      ? 'Donor tools: sign in with a donor account to use these'
+      : 'Patient tools: sign in with a patient account to use these'
 
   return (
     <>
@@ -96,27 +116,42 @@ export default function SiteMenu({ open, onClose, extra }) {
             const a = accents[group.color ?? 'primary']
             return (
               <div key={group.label}>
-                <p className={`mb-2 text-[10px] font-semibold uppercase tracking-wide ${group.color ? a.text : 'text-text-faint'}`}>
+                <p className={`mb-2 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide ${
+                  group.locked ? 'text-text-faint' : group.color ? a.text : 'text-text-faint'
+                }`}>
                   {group.key ? t(group.key) : group.label}
+                  {group.locked && <Lock className="size-3" aria-label="Locked" />}
                 </p>
                 <ul className="space-y-1">
                   {group.items.map(({ to, key, label, icon: Icon }) => (
                     <li key={to}>
-                      <NavLink
-                        to={to}
-                        end={to === '/'}
-                        onClick={onClose}
-                        className={({ isActive }) =>
-                          `flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] transition-colors ${
-                            isActive
-                              ? 'bg-card text-white'
-                              : 'text-text-muted hover:bg-card hover:text-white'
-                          }`
-                        }
-                      >
-                        <Icon className="size-4 shrink-0" />
-                        {key ? t(key) : label}
-                      </NavLink>
+                      {group.locked ? (
+                        <div
+                          aria-disabled="true"
+                          title={lockedHint}
+                          className="flex cursor-not-allowed select-none items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-text-faint opacity-50"
+                        >
+                          <Icon className="size-4 shrink-0" />
+                          <span className="flex-1">{key ? t(key) : label}</span>
+                          <Lock className="size-3.5 shrink-0" />
+                        </div>
+                      ) : (
+                        <NavLink
+                          to={to}
+                          end={to === '/'}
+                          onClick={onClose}
+                          className={({ isActive }) =>
+                            `flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] transition-colors ${
+                              isActive
+                                ? 'bg-card text-white'
+                                : 'text-text-muted hover:bg-card hover:text-white'
+                            }`
+                          }
+                        >
+                          <Icon className="size-4 shrink-0" />
+                          {key ? t(key) : label}
+                        </NavLink>
+                      )}
                     </li>
                   ))}
                 </ul>
